@@ -1775,8 +1775,9 @@ class LaravelApiService {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`API create user: ${res.status} - ${text}`);
+      const error = await res.json().catch(() => null);
+      const message = typeof error?.message === 'string' ? error.message.trim() : '';
+      throw new Error(message || "Impossible d’enregistrer cet utilisateur.");
     }
     const data = await res.json();
     return parseUtilisateurFromApi(data?.data ?? data);
@@ -1801,8 +1802,9 @@ class LaravelApiService {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`API update user: ${res.status} - ${text}`);
+      const error = await res.json().catch(() => null);
+      const message = typeof error?.message === 'string' ? error.message.trim() : '';
+      throw new Error(message || "Impossible d’enregistrer cet utilisateur.");
     }
     const data = await res.json();
     return parseUtilisateurFromApi(data?.data ?? data);

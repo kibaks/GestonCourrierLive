@@ -54,6 +54,7 @@ const GestionUtilisateurs: React.FC = () => {
   const [showForm, setShowForm] = useState(false);
   const [editingUser, setEditingUser] = useState<Utilisateur | null>(null);
   const [currentStep, setCurrentStep] = useState(1);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [formData, setFormData] = useState<{
     nom: string;
     email: string;
@@ -184,6 +185,7 @@ const GestionUtilisateurs: React.FC = () => {
   };
 
   const handleSubmit = async () => {
+    setSubmitError(null);
     try {
       if (editingUser) {
         await adminService.updateUser(editingUser.id, formData);
@@ -193,11 +195,12 @@ const GestionUtilisateurs: React.FC = () => {
       resetForm();
       await loadUsers();
     } catch (e) {
-      alert((e as Error)?.message || 'Erreur lors de la sauvegarde');
+      setSubmitError(e instanceof Error && e.message ? e.message : 'Erreur lors de la sauvegarde');
     }
   };
 
   const resetForm = () => {
+    setSubmitError(null);
     setFormData({
       nom: '',
       email: '',
@@ -354,6 +357,7 @@ const GestionUtilisateurs: React.FC = () => {
   };
 
   const prevStep = () => {
+    setSubmitError(null);
     if (currentStep > 1) {
       setCurrentStep(currentStep - 1);
     }
@@ -1040,6 +1044,11 @@ const GestionUtilisateurs: React.FC = () => {
             </div>
             <div className="flex-1 overflow-y-auto p-6 sm:p-8">
               {renderStepContent()}
+              {submitError && (
+                <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                  {submitError}
+                </p>
+              )}
             </div>
             <div className="flex-shrink-0 flex justify-between gap-4 px-6 sm:px-8 py-5 border-t border-slate-200 bg-slate-50/80">
               <button
