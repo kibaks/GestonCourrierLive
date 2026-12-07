@@ -96,6 +96,8 @@ html:has(.auth-scene),body:has(.auth-scene),#root:has(.auth-scene){height:auto;m
  .auth-scene .auth-brand small{display:none}
 }
 @media(max-width:360px){.auth-scene .auth-panel{padding-inline:20px}.auth-scene .auth-brand{font-size:18px}}
+/* Masquer le bandeau jaune "Environnement de validation" sur /reinitialiser-mot-de-passe et autres pages auth recette */
+.auth-panel p.bg-amber-50.border-amber-200[role="status"],div[role="status"].bg-amber-50.border-amber-200{display:none !important}
 .auth-scene .auth-notice{margin-top:12px;padding:10px 12px;line-height:1.6}
 @media(max-height:620px){.auth-scene .auth-panel:has(.auth-notice) .auth-bottom-note{display:none}}
 @media(min-width:701px) and (max-height:480px){
