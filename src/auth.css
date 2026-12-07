@@ -41,10 +41,12 @@
 
 /* Fit the authentication content to the screen without clipping form controls.
    Longer recovery forms and zoomed/keyboard layouts may still flow naturally. */
-.auth-scene{height:auto;min-height:100dvh;overflow:visible;display:grid;grid-template-rows:auto 1fr auto;padding:clamp(12px,2.2dvh,24px) clamp(16px,4vw,64px) clamp(10px,1.8dvh,18px)}
+/* Fix: index.css met html/body/#root en overflow:hidden; l'auth doit pouvoir scroller (reset = 2 mdp + aide + bouton en bas masqué) */
+html:has(.auth-scene),body:has(.auth-scene),#root:has(.auth-scene){height:auto;min-height:100dvh;overflow:auto;overflow-x:hidden}
+.auth-scene{height:100dvh;max-height:100dvh;min-height:100dvh;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;display:grid;grid-template-rows:auto 1fr auto;padding:clamp(12px,2.2dvh,24px) clamp(16px,4vw,64px) clamp(10px,1.8dvh,18px)}
 .auth-scene .auth-frame{min-width:0;min-height:0;margin:0 auto;padding-block:clamp(12px,2dvh,22px);gap:clamp(32px,5vw,72px)}
 .auth-scene .auth-presentation{min-width:0;padding-block:8px}
-.auth-scene .auth-panel{min-width:0;padding:clamp(22px,3dvh,34px) clamp(24px,3vw,38px)}
+.auth-scene .auth-panel{min-width:0;max-height:none;overflow:visible;padding:clamp(22px,3dvh,34px) clamp(24px,3vw,38px) clamp(18px,2dvh,28px)}
 .auth-scene .auth-panel-icon{width:38px;height:38px;font-size:17px;margin-bottom:12px;border-radius:12px}
 .auth-scene .auth-description{margin-top:8px;line-height:1.65}
 .auth-scene .auth-form{margin-top:18px}
