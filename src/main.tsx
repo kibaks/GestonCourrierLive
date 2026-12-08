@@ -24,6 +24,7 @@ const Planning = lazy(() => import('./pages/Planning'))
 const Notifications = lazy(() => import('./pages/Notifications'))
 const Profil = lazy(() => import('./pages/Profil'))
 const Parametres = lazy(() => import('./pages/Parametres'))
+const GestionUtilisateurs = lazy(() => import('./pages/admin/GestionUtilisateurs'))
 const Archives = lazy(() => import('./pages/Archives'))
 const ImpressionCourriers = lazy(() => import('./pages/ImpressionCourriers'))
 import { initializeTestData } from './services/testDataService'
@@ -77,6 +78,14 @@ function CourrierDetailView() {
   return params.get('mode') === 'popout'
     ? <main className="courrier-popout-page"><DetailCourrier /></main>
     : <Layout><DetailCourrier /></Layout>;
+}
+
+function EmployesPage() {
+  const { hasRole } = useAuth();
+  if (!hasRole(Role.SUPER_ADMIN) && !hasRole(Role.DIRECTEUR_GENERAL)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <Layout><GestionUtilisateurs employeeDirectory /></Layout>;
 }
 
 function AppContent() {
@@ -251,6 +260,7 @@ function AppContent() {
               </ProtectedRoute>
             }
           />
+          <Route path="/employes" element={<ProtectedRoute><EmployesPage /></ProtectedRoute>} />
           <Route
             path="/parametres"
             element={
