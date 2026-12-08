@@ -1,3 +1,5 @@
+import {selectCourrierDocument} from '../utils/courrierDocument';
+import {courrierStatusLabel} from '../utils/courrierStatus';
 import CourrierWorkflowPanel from '../components/courriers/CourrierWorkflowPanel';
 import { markCourrierRead } from '../services/courrierReadService';
 import { courrierReferences, courrierSearchReferences } from '../utils/courrierReferences';
@@ -11,7 +13,7 @@ import { directionService } from '../services/directionService';
 import { entiteOrganisationnelleService } from '../services/entiteOrganisationnelleService';
 import { entiteTypeService } from '../services/entiteTypeService';
 import { adminService } from '../services/adminService';
-import { isDGSecretary, resolveOrientationTarget, getDG, getDirecteurs, type OrientationCible } from '../utils/orientation';
+
 import { Courrier, Assignation, WorkflowEtape, WorkflowDecision, Role, Priorite, Utilisateur, CategorieFichier, TypeCourrier, SensCourrier, TypeEntiteOrganisationnelle, Annotation, StatutCourrier } from '../types';
 import { categorieFichierService } from '../services/categorieFichierService';
 import { laravelApiService } from '../services/laravelApiService';
@@ -205,7 +207,7 @@ const DetailCourrier: React.FC = () => {
   // (direction / division / service / …) ; 'user:<id>' = utilisateur précis.
   const [annTarget, setAnnTarget] = useState<string>('');
   const [annTargetEntities, setAnnTargetEntities] = useState<Array<{ id: string; nom: string; type: string }>>([]);
-  const [annTargetUsers, setAnnTargetUsers] = useState<Array<{ id: string; nom: string; role: string }>>([]);
+  const [annTargetUsers, setAnnTargetUsers] = useState<Array<{ id: string; nom: string; role: string; entiteId?: string }>>([]);
   const [dossiersFichiers, setDossiersFichiers] = useState<CategorieFichier[]>([]);
   const [expandedDossiers, setExpandedDossiers] = useState<Set<string>>(new Set());
   const [showViewFileModal, setShowViewFileModal] = useState(false);
@@ -235,7 +237,7 @@ const DetailCourrier: React.FC = () => {
   const [isCourrierOrientedToDG, setIsCourrierOrientedToDG] = useState(false);
   const [isCourrierOrientedToDirector, setIsCourrierOrientedToDirector] = useState(false);
   // P11 — repli manuel du bouton d'orientation (destinataire non reconnu) : userId choisi
-  const [orientTargetSelect, setOrientTargetSelect] = useState<string>('');
+
   const [showInlineAnnotation, setShowInlineAnnotation] = useState(false);
   const [newAnnotationContent, setNewAnnotationContent] = useState('');
   const [newAnnotationType, setNewAnnotationType] = useState<'MINUTE' | 'NOTE' | 'COMMENTAIRE'>('COMMENTAIRE');
@@ -1172,7 +1174,7 @@ const DetailCourrier: React.FC = () => {
   // ——— P1 : Annotations sur le document (PDF, style Word/PDF) ———
   // Réservé au Directeur Général (+ SUPER_ADMIN technique)
   const canAnnotateDocument =
-    annotationAccess.allowed && (hasRole(Role.DIRECTEUR_GENERAL) || hasRole(Role.SUPER_ADMIN));
+    annotationAccess.allowed && hasRole(Role.DIRECTEUR_GENERAL);
 
   // P10 — Chargement des cibles possibles (entités + utilisateurs) quand le DG
   // ouvre la visionneuse. Entités : API Laravel (vrais IDs de la base) ;
@@ -1196,8 +1198,8 @@ const DetailCourrier: React.FC = () => {
       setAnnTargetUsers(
         adminService
           .getAllUsers()
-          .filter((u) => u.actif !== false && u.id !== user?.id && u.nom)
-          .map((u) => ({ id: u.id, nom: u.nom, role: u.role }))
+          .filter((u) => u.actif !== false && u.id !== user?.id && u.nom && u.entiteId && u.role !== Role.SUPER_ADMIN && u.role !== Role.DIRECTEUR_GENERAL)
+          .map((u) => ({ id: u.id, nom: u.nom, role: u.role, entiteId: u.entiteId }))
       );
     };
     adminService.refreshUsersFromApi().then(loadUsers).catch(loadUsers);
@@ -1264,21 +1266,7 @@ const DetailCourrier: React.FC = () => {
   useEffect(() => {
     if (autoAnnotOpenedRef.current) return;
     if (searchParams.get('vue') !== 'annotations') return;
-    const isViewable = (f: CategorieFichier) =>
-      (f.extension === 'pdf' || (f.chemin || '').toLowerCase().endsWith('.pdf')) ||
-      (f.extension || '').toLowerCase().match(/^(jpe?g|png)$/) ||
-      (f.nom || '').toLowerCase().match(/\.(jpe?g|png)$/);
-    const isDerivedExport = (f: CategorieFichier) =>
-      f.nom.startsWith('annoté_') || f.nom.startsWith('traité_') || f.nom.startsWith('final_');
-    // Priorité au fichier principal (non-AR, non export dérivé) ; sinon 1er
-    // fichier visualisable non-AR.
-    const first =
-      dossiersFichiers.find(
-        (f) => f.type === 'fichier' && !f.estAccuseReception && !f.nom.startsWith('AR_') && !isDerivedExport(f) && isViewable(f)
-      ) ||
-      dossiersFichiers.find(
-        (f) => f.type === 'fichier' && !f.estAccuseReception && isViewable(f)
-      );
+    const first = selectCourrierDocument(dossiersFichiers);
     if (first) {
       autoAnnotOpenedRef.current = true;
       void openDocumentAnnotator(first, 1);
@@ -1441,6 +1429,13 @@ const DetailCourrier: React.FC = () => {
     if (!id || !user || !courrier) return;
     
     try {
+      const freshFiles = await categorieFichierService.getCategoriesFichiersByCourrier(id);
+      const existing = freshFiles.find(f => f.type === 'fichier' && (f.estAccuseReception || f.nom.startsWith('AR_')));
+      if (existing) {
+        setAccuseGeneratedInSession(true);
+        await loadDossiersFichiers(id);
+        return;
+      }
       // Créer le dossier "Accusés de réception" si nécessaire
       let parentId: string | undefined = dossierAccusesIdOverride ?? currentDossierAccusesId;
       if (!parentId) {
@@ -1449,12 +1444,9 @@ const DetailCourrier: React.FC = () => {
       }
 
       // Passer tous les fichiers — le service sélectionne et intègre tous les fichiers rendables
-      const allFiles = dossiersFichiers;
+      const allFiles = freshFiles;
       const mainDocument = getMainDocumentForAccuse();
       const accuseFile = await generateAccusePdf(courrier, mainDocument || ({} as any), user, allFiles);
-
-      // Créer un blob URL local pour affichage immédiat (contourne l'appel API)
-      const blobUrl = URL.createObjectURL(accuseFile);
 
       // Enregistrer l'accusé
       const savedFile = await categorieFichierService.createFichier(id, accuseFile.name, accuseFile, parentId, user.id, accuseFile.size, true);
@@ -1464,17 +1456,9 @@ const DetailCourrier: React.FC = () => {
       setAccuseGeneratedInSession(true);
 
       // Notifier l'expéditeur
-      await notifyExpediteurAccuseReception(courrier);
+      if (!savedFile.receiptAlreadyExists) await notifyExpediteurAccuseReception(courrier);
+      // Automatic receipt generation must not replace the document being viewed.
 
-      // Ouvrir la modale avec le blob URL local (pas besoin d'appel API supplémentaire)
-      setImagePreviewSize(null);
-      setImagePreviewZoom(1);
-      setImagePreviewRotation(0);
-      setImagePreviewFit('contain');
-      setEditMode(false);
-      setViewFileData({ fichier: { ...savedFile, extension: 'pdf' }, url: blobUrl, loadDone: true });
-      setShowViewFileModal(true);
-      
       console.log('📄 [DetailCourrier] Accusé généré à partir de tous les fichiers chargés');
     } catch (err: any) {
       console.error('Erreur lors de la génération de l\'accusé:', err);
@@ -1711,13 +1695,13 @@ const DetailCourrier: React.FC = () => {
             return;
           }
         } catch (e) {
-          console.warn('[AR] Re-vérification fraîche impossible, génération locale continue:', e);
+          throw e;
         }
 
         await generateAccuseFromMainDocument(dossierARIdFrais);
         await loadDossiersFichiers(id);
         accuseGenSessionCache.add(id);
-        showAlert('Accusé de réception généré avec succès.', 'success');
+        // Generated in the background; keep the original document in focus.
       } catch (err: any) {
         console.error('Erreur auto accusé de réception:', err);
         showAlert('Erreur lors de la génération de l\'accusé de réception.', 'error');
@@ -2114,15 +2098,7 @@ const DetailCourrier: React.FC = () => {
                 </p>
                 <div className="mt-2">
                   <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/15 border border-white/20 text-slate-200">
-                    {courrier.statut === StatutCourrier.ENREGISTRE ? 'Enregistré' :
-                     courrier.statut === StatutCourrier.EN_ATTENTE_DG ? 'En attente DG' :
-                     courrier.statut === StatutCourrier.ORIENTE_DG ? 'Orienté vers le DG' :
-                     courrier.statut === StatutCourrier.ORIENTE_DIRECTEUR ? 'Orienté vers le Directeur' :
-                     courrier.statut === StatutCourrier.EN_TRAITEMENT ? 'En traitement' :
-                     courrier.statut === StatutCourrier.ASSIGNE ? 'Assigné' :
-                     courrier.statut === StatutCourrier.TRAITE ? 'Traité' :
-                     courrier.statut === StatutCourrier.ARCHIVE ? 'Archivé' :
-                     String(courrier.statut).replace(/_/g, ' ')}
+                    {courrierStatusLabel(courrier.statut)}
                   </span>
                 </div>
               </div>
@@ -2141,112 +2117,7 @@ const DetailCourrier: React.FC = () => {
                 </button>
               )}
               
-              {/* P11 — Bouton d'orientation : secrétaire du DG (drapeau estSecrétaireDG) ou super admin.
-                  La cible est déterminée par le DESTINATAIRE du courrier :
-                  Direction Générale → DG ; direction X → directeur de X.
-                  Repli : destinataire non reconnu → sélection manuelle (DG ou directeur). */}
-              {courrier.statut !== StatutCourrier.TRAITE && courrier.statut !== StatutCourrier.ARCHIVE && (isDGSecretary(user) || user?.role === Role.SUPER_ADMIN) && (() => {
-                if (!courrier || !user) return null;
-                const usersList = adminService.getAllUsers();
-                const cible = resolveOrientationTarget(courrier, usersList);
-                const isDGTarget = cible?.target.role === Role.DIRECTEUR_GENERAL;
-                const already = cible
-                  ? (isDGTarget ? isCourrierOrientedToDG : isCourrierOrientedToDirector)
-                  : false;
-                const manualTarget = orientTargetSelect
-                  ? usersList.find(u => String(u.id) === String(orientTargetSelect))
-                  : null;
-                const effectiveCible: OrientationCible | null = cible || (manualTarget
-                  ? {
-                      target: manualTarget,
-                      motif: 'cible manuelle : ' + manualTarget.nom,
-                      statut: manualTarget.role === Role.DIRECTEUR_GENERAL ? 'ORIENTE_DG' : 'ORIENTE_DIRECTEUR'
-                    }
-                  : null);
-                return (
-                  <div className="inline-flex items-center gap-2">
-                    {!cible && (
-                      <select
-                        value={orientTargetSelect}
-                        onChange={(e) => setOrientTargetSelect(e.target.value)}
-                        className="bg-white/10 text-white text-sm rounded-xl border border-white/30 px-2 py-2.5 focus:outline-none max-w-[220px]"
-                        title="Destinataire non reconnu : choisir la cible"
-                      >
-                        <option value="" className="text-surface-900">Choisir la cible…</option>
-                        {(() => { const dg = getDG(usersList); return dg ? <option value={dg.id} className="text-surface-900">DG — {dg.nom}</option> : null; })()}
-                        {getDirecteurs(usersList).map(d => (
-                          <option key={d.id} value={d.id} className="text-surface-900">{d.nom} ({d.direction})</option>
-                        ))}
-                      </select>
-                    )}
-                    <button
-                      type="button"
-                      disabled={already || !effectiveCible}
-                      title={already
-                        ? `Déjà orienté vers ${effectiveCible?.target.nom || ''}`
-                        : effectiveCible
-                          ? `Destinataire : ${effectiveCible.motif} → ${effectiveCible.target.nom}`
-                          : 'Destinataire non reconnu : choisissez une cible'}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/30 bg-white/10 text-white text-sm font-semibold hover:bg-white/20 transition-all backdrop-blur disabled:opacity-50 disabled:cursor-not-allowed"
-                      onClick={async () => {
-                        if (already || !effectiveCible) return;
-                        try {
-                          await courrierService.createAssignation({
-                            courrierId: id!,
-                            assigneA: effectiveCible.target.id,
-                            assignePar: user?.id || '',
-                            statut: 'EN_ATTENTE',
-                            instructions: `Orientation secrétariat DG (${effectiveCible.motif}) vers ${effectiveCible.target.nom}`
-                          });
-                          await courrierService.updateCourrier(id!, { statut: effectiveCible.statut as StatutCourrier }).catch(() => {});
-                          if (effectiveCible.target.role === Role.DIRECTEUR_GENERAL) {
-                            setIsCourrierOrientedToDG(true);
-                          } else {
-                            setIsCourrierOrientedToDirector(true);
-                          }
-                          const updated = await courrierService.getAssignationsByCourrier(id!);
-                          setAssignations(updated);
 
-                          const completionCheck = taskCompletionService.checkTaskCompletion(user, { orientationDone: true });
-                          if (completionCheck.isComplete) {
-                            const orientationEntry = {
-                              id: `orientation-${Date.now()}`,
-                              type: 'orientation',
-                              date: new Date(),
-                              title: 'Orientation effectuée',
-                              description: `Courrier orienté vers ${effectiveCible.target.nom}`,
-                              status: 'TERMINE',
-                              user: user,
-                              assignedBy: user,
-                              isLoading: false,
-                              priority: 'high',
-                              actionRequise: 'Orientation complétée'
-                            };
-                            setTasksTimeline(prev => [...prev, orientationEntry]);
-
-                            realTimeTaskSyncService.notifyTaskCompleted(
-                              id!,
-                              courrier?.numero || '',
-                              user.id,
-                              user.role,
-                              'Orientation',
-                              completionCheck.reason
-                            );
-                            showAlert(`Courrier ${courrier ? courrierReferences(courrier) : ""} orienté vers ${effectiveCible.target.nom}.\n\n${completionCheck.reason}`, 'success');
-                          } else {
-                            showAlert(`Courrier ${courrier ? courrierReferences(courrier) : ""} orienté vers ${effectiveCible.target.nom}.`, 'success');
-                          }
-                        } catch (_) {
-                          showAlert('Erreur lors de l\'orientation.', 'error');
-                        }
-                      }}
-                    >
-                      <FontAwesomeIcon icon={faCompass} />
-                      {already ? 'Déjà orienté' : 'Orienter'}
-                    </button>
-                  </div>
-                );
-              })()}
               
               <button
                 type="button"
@@ -2980,7 +2851,7 @@ const DetailCourrier: React.FC = () => {
                   className="bg-slate-800 text-slate-100 text-xs rounded-md border border-slate-600 px-1.5 py-0.5 max-w-[220px] focus:outline-none focus:ring-1 focus:ring-indigo-400"
                   title="Cible de l'étape workflow créée avec l'annotation (direction, division, service, bureau ou utilisateur)"
                 >
-                  <option value="">Enregistreur du courrier</option>
+                  <option value="">Annotation sans nouvelle affectation</option>
                   {annTargetGroups.map(
                     (g) =>
                       g.items.length > 0 && (
@@ -2993,15 +2864,14 @@ const DetailCourrier: React.FC = () => {
                         </optgroup>
                       )
                   )}
-                  {annTargetUsers.length > 0 && (
-                    <optgroup label="Autre — utilisateur précis">
-                      {annTargetUsers.map((u) => (
-                        <option key={'user:' + u.id} value={'user:' + u.id}>
-                          {u.nom} ({u.role})
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
+                  {annTargetEntities.map((entity) => {
+                    const users = annTargetUsers.filter((person) => person.entiteId === entity.id);
+                    return users.length > 0 ? (
+                      <optgroup key={'users:' + entity.id} label={'Utilisateurs — ' + entity.nom}>
+                        {users.map((person) => <option key={'user:' + person.id} value={'user:' + person.id}>{person.nom} ({person.role})</option>)}
+                      </optgroup>
+                    ) : null;
+                  })}
                 </select>
               </label>
             )}
@@ -3032,6 +2902,7 @@ const DetailCourrier: React.FC = () => {
               </div>
             ) : (
               <PdfAnnotator
+                key={`${id}:${annotatorFile.id}`}
                 courrierId={id || ''}
                 fichierId={annotatorFile.id}
                 fileUrl={annotatorBlobUrl}
@@ -3056,5 +2927,10 @@ const DetailCourrier: React.FC = () => {
   );
 };
 
-export default DetailCourrier;
+// Route changes must unmount pending loads, document state and annotation drafts.
+const ScopedDetailCourrier: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
+  return <DetailCourrier key={id} />;
+};
+export default ScopedDetailCourrier;
 

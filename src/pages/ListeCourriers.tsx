@@ -1,3 +1,4 @@
+import {courrierStatusLabel, courrierCycleStatuses, matchesCourrierStatus, canOrientListedCourrier} from '../utils/courrierStatus';
 import CourrierDrawer from '../components/courriers/CourrierDrawer';
 import { markCourrierRead, COURRIER_READ_EVENT } from '../services/courrierReadService';
 import CourrierSummary, { CourrierCorrespondents } from '../components/courriers/CourrierSummary';
@@ -39,7 +40,9 @@ import { exportSettingsService, ExportSettings } from '../services/exportSetting
 import { archivageService } from '../services/archivageService';
 import { laravelApiService } from '../services/laravelApiService';
 import { adminService } from '../services/adminService';
-import { isDGSecretary, resolveOrientationTarget, getDG, getDirecteurs } from '../utils/orientation';
+import { resolveOrientationTarget, getDG, getDirecteurs } from '../utils/orientation';
+import {profileRequest} from '../services/profileService';
+import {executeOrientationBatch, orientationResultMessage, resolveOrientationSubmission, type OrientationOptions} from '../services/orientationBatch';
 import { taskCompletionService } from '../services/taskCompletionService';
 import { realTimeTaskSyncService } from '../services/realTimeTaskSyncService';
 import { scannerService, checkScannerBackendHealth, Scanner, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanSource, type ScanOrientation, type ScanPageSize } from '../services/scannerService';
@@ -286,7 +289,8 @@ const ListeCourriers: React.FC = () => {
       console.log('📄 [DEBUG] Création du fichier d\'accusé de réception pour:', courrier.numero);
 
       // Récupérer tous les fichiers du courrier
-      const fichiers = dossiersFichiers.get(courrier.id) || [];
+      const fichiers = await categorieFichierService.getCategoriesFichiersByCourrier(courrier.id);
+      if (fichiers.some(f => f.type === 'fichier' && (f.estAccuseReception || f.nom.startsWith('AR_')))) return;
       const hasFiles = fichiers.some(f =>
         f.type === 'fichier' &&
         !f.estAccuseReception &&
@@ -802,7 +806,7 @@ const ListeCourriers: React.FC = () => {
       setContextMenuCourrierOrientedToDirector(false);
       return;
     }
-    if (!(isDGSecretary(user) || user.role === Role.SUPER_ADMIN)) {
+    if (!((user?.role === Role.SECRETAIRE) || user.role === Role.SUPER_ADMIN)) {
       setContextMenuCourrierOrientedToDirector(false);
       return;
     }
@@ -2483,7 +2487,45 @@ const ListeCourriers: React.FC = () => {
     }
   };
 
+  const handleApiBulkOrientation = async (mode: 'orienter' | 'orienter-dg' | 'orienter-direction') => {
+    if (!user?.id || !selectedCourriers.size || bulkOrienterLoading) return;
+    setBulkOrienterLoading(true);
+    setLoadingOperations(prev => ({...prev, update:true, operationName:'Orientation des courriers', progress:0, completed:false, success:false}));
+    try {
+      const ids=Array.from(selectedCourriers,String);
+      const result=await executeOrientationBatch(ids,async id => {
+        const courrier=courriers.find(item=>String(item.id)===id);
+        if (!courrier) throw new Error('Le courrier n’est plus présent dans la liste. Rechargez la liste.');
+        if (!canOrientListedCourrier(courrier)) throw new Error('Seuls les courriers en attente d’orientation peuvent être orientés.');
+        const options=await profileRequest<OrientationOptions>(`courriers/${id}/orientation-options`);
+        let targetId: string | undefined=orientManualByCourrier[id];
+        if (mode==='orienter-dg') {
+          targetId=options.targets.find(target=>target.role===Role.DIRECTEUR_GENERAL)?.id;
+          if (!targetId) throw new Error('Le circuit prévoit une autre étape avant la transmission au DG.');
+        } else if (mode==='orienter-direction') {
+          const users=adminService.getAllUsers();
+          targetId=options.targets.find(target=>users.some(person=>String(person.id)===target.id && person.direction===courrierBulkOrienterDirectionNom))?.id;
+          if (!targetId) throw new Error('La direction choisie ne correspond pas à la prochaine étape autorisée du circuit.');
+        }
+        const submission=resolveOrientationSubmission(options,targetId,orientationAnnotations[id]);
+        await profileRequest('assignations',{courrierId:id,...submission,initialOrientation:true,instructions:'Transmission selon le circuit et le destinataire du courrier.'});
+      },progress=>setLoadingOperations(prev=>({...prev,progress})));
+      const message=orientationResultMessage(result,id=>{const c=courriers.find(item=>String(item.id)===id);return c?courrierReferences(c):id;});
+      setLoadingOperations(prev=>({...prev,update:false,completed:true,success:!result.errors.length,error:result.errors.length?message.message:undefined}));
+      setSelectedCourriers(new Set(result.errors.map(error=>error.id)));
+      if (!result.errors.length) {
+        setShowCourrierBulkModal(false);setCourrierBulkActionType(null);setOrientManualByCourrier({});setOrientationAnnotations({});
+      }
+      showAlert(message.message,message.type);
+      await loadCourriers();
+    } catch (error) {
+      setLoadingOperations(prev=>({...prev,update:false,completed:true,success:false}));
+      showAlert(error instanceof Error?error.message:'Transmission impossible.','error');
+    } finally { setBulkOrienterLoading(false); }
+  };
+
   const handleBulkOrienterVersDG = async () => {
+    if (laravelApiService.isConfigured()) return handleApiBulkOrientation('orienter-dg');
     if (selectedCourriers.size === 0 || !user?.id) return;
 
     // P11 — bouton « Vers DG » (super admin) : cible toujours le Directeur Général
@@ -2557,6 +2599,7 @@ const ListeCourriers: React.FC = () => {
   // par SON DESTINATAIRE — Direction Générale → DG ; direction X → directeur de X.
   // Repli : courrier sans destinataire reconnu → cible manuelle (orientManualByCourrier, choisie dans la modale).
   const handleBulkOrienter = async () => {
+    if (laravelApiService.isConfigured()) return handleApiBulkOrientation('orienter');
     if (selectedCourriers.size === 0 || !user?.id) return;
 
     const count = selectedCourriers.size;
@@ -2676,6 +2719,7 @@ const ListeCourriers: React.FC = () => {
     }
   };
   const handleBulkOrienterVersDirection = async () => {
+    if (laravelApiService.isConfigured()) return handleApiBulkOrientation('orienter-direction');
     if (selectedCourriers.size === 0 || !courrierBulkOrienterDirectionNom || !user?.id) return;
     // P11 — correction : le responsable d'une direction est un DIRECTEUR (et non DIRECTEUR_GENERAL)
     const directeurs = adminService.getAllUsers().filter(u => u.role === Role.DIRECTEUR && u.direction === courrierBulkOrienterDirectionNom && u.actif);
@@ -2889,6 +2933,32 @@ const ListeCourriers: React.FC = () => {
   const [courrierBulkActionType, setCourrierBulkActionType] = useState<'move' | 'statut' | 'priorite' | 'orienter' | 'orienter-dg' | 'orienter-direction' | null>(null);
   // P11 — cible manuelle par courrier (repli quand le destinataire n'est pas reconnu) — { courrierId: userId }
   const [orientManualByCourrier, setOrientManualByCourrier] = useState<Record<string, string>>({});
+  const [orientationOptions, setOrientationOptions] = useState<Record<string, {options?: OrientationOptions; error?: string}>>({});
+  const [orientationOptionsLoading, setOrientationOptionsLoading] = useState(false);
+  const [orientationAnnotations, setOrientationAnnotations] = useState<Record<string, string>>({});
+  const selectedOrientationAllowed=selectedCourriers.size>0&&Array.from(selectedCourriers).every(id=>{const courrier=courriers.find(item=>String(item.id)===String(id));return courrier&&canOrientListedCourrier(courrier);});
+
+  useEffect(() => {
+    if (!showCourrierBulkModal || !laravelApiService.isConfigured() || !['orienter','orienter-dg','orienter-direction'].includes(courrierBulkActionType || '')) return;
+    let active = true;
+    const controller = new AbortController();
+    setOrientationOptionsLoading(true);
+    setOrientationOptions({});
+    Promise.all(Array.from(selectedCourriers, async id => {
+      try {
+        const courrier=courriers.find(item=>String(item.id)===String(id));
+        if(!courrier||!canOrientListedCourrier(courrier))throw new Error('Seuls les courriers en attente d’orientation peuvent être orientés.');
+        return [String(id), {options: await profileRequest<OrientationOptions>(`courriers/${id}/orientation-options`,undefined,'GET',controller.signal)}] as const; }
+      catch (error) { return [String(id), {error: error instanceof Error ? error.message : 'Chargement des cibles impossible.'}] as const; }
+    })).then(entries => { if (active) {
+      const fresh=Object.fromEntries(entries) as Record<string,{options?:OrientationOptions;error?:string}>;
+      setOrientationOptions(fresh);
+      setOrientManualByCourrier(prev=>Object.fromEntries(Object.entries(prev).filter(([id,target])=>fresh[id]?.options?.targets.some(person=>person.id===target))));
+    } })
+      .finally(() => { if (active) setOrientationOptionsLoading(false); });
+    return () => { active = false; controller.abort(); };
+  }, [showCourrierBulkModal, courrierBulkActionType, selectedCourriers]);
+
   const [courrierBulkMoveTargetFolderId, setCourrierBulkMoveTargetFolderId] = useState<string | null>(null);
   const [courrierBulkStatut, setCourrierBulkStatut] = useState<StatutCourrier | ''>('');
   const [courrierBulkPriorite, setCourrierBulkPriorite] = useState<Priorite | ''>('');
@@ -5890,7 +5960,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
 
     // Filtrage simple par statut, type, etc.
     if (filters.statut) {
-      filtered = filtered.filter(c => c.statut === filters.statut);
+      filtered = filtered.filter(c => matchesCourrierStatus(c.statut, filters.statut));
     }
     if (filters.sens) {
       filtered = filtered.filter(c => getCourrierSens(c) === filters.sens);
@@ -6104,19 +6174,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
     }
   };
 
-  const getStatutLabel = (statut: string): string => {
-    switch (statut) {
-      case 'ENREGISTRE': return 'Enregistré';
-      case 'EN_ATTENTE_DG': return 'En attente DG';
-      case 'ORIENTE_DG': return 'Orienté DG';
-      case 'ORIENTE_DIRECTEUR': return 'Orienté Directeur';
-      case 'EN_TRAITEMENT': return 'En traitement';
-      case 'ASSIGNE': return 'Assigné';
-      case 'TRAITE': return 'Traité';
-      case 'ARCHIVE': return 'Archivé';
-      default: return statut;
-    }
-  };
+  const getStatutLabel = courrierStatusLabel;
 
   const getPrioriteColor = (priorite: Priorite) => {
     switch (priorite) {
@@ -7153,7 +7211,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
       filteredCourriers = filteredCourriers.filter(c => c.type === registreConfig.filterType);
     }
     if (registreConfig.filterStatut !== 'ALL') {
-      filteredCourriers = filteredCourriers.filter(c => c.statut === registreConfig.filterStatut);
+      filteredCourriers = filteredCourriers.filter(c => matchesCourrierStatus(c.statut, registreConfig.filterStatut));
     }
     if (registreConfig.filterPriorite !== 'ALL') {
       filteredCourriers = filteredCourriers.filter(c => c.priorite === registreConfig.filterPriorite);
@@ -8276,7 +8334,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                   title={`Statut: ${getStatutLabel(courrier.statut)}`}
                 >
                   <FontAwesomeIcon icon={faInfoCircle} className="w-3.5 h-3.5" />
-                  <span className="truncate">{getStatutLabel(courrier.statut)}</span>
+                  <span className="truncate">{getStatutLabel(courrier.statut)}</span>{courrier.orientationAlreadyForwarded && <span className="normal-case tracking-normal text-emerald-800" title="Vous avez déjà transmis ce courrier à cette étape"> · Déjà orienté</span>}
                 </span>
                 {(() => {
                   const dynamicPriority = getDynamicPriorityValue(courrier);
@@ -9235,16 +9293,9 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-2">Statut</label>
                 <div className="grid grid-cols-2 gap-2">
-                  {Object.values(StatutCourrier).map(statut => (
+                  {courrierCycleStatuses.map(statut => (
                     <button key={statut} onClick={() => setFilters({ ...filters, statut: filters.statut === statut ? '' : statut })} className={`px-3 py-2 rounded-lg text-sm font-medium transition-all ${filters.statut === statut ? 'bg-blue-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
-                      {statut === 'ENREGISTRE' ? 'Enregistré' :
-                       statut === 'EN_ATTENTE_DG' ? 'En attente DG' :
-                       statut === 'ORIENTE_DG' ? 'Orienté DG' :
-                       statut === 'ORIENTE_DIRECTEUR' ? 'Orienté Directeur' :
-                       statut === 'EN_TRAITEMENT' ? 'En traitement' :
-                       statut === 'ASSIGNE' ? 'Assigné' :
-                       statut === 'TRAITE' ? 'Traité' :
-                       statut === 'ARCHIVE' ? 'Archivé' : statut}
+                      {getStatutLabel(statut)}
                     </button>
                   ))}
                 </div>
@@ -9678,17 +9729,18 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                           <FontAwesomeIcon icon={faExclamationTriangle} className="text-[10px]" />
                           Priorité
                         </button>
-                        {/* P11 — Orientation : secrétaire du DG (cible selon le destinataire) + super admin */}
-                        {(isDGSecretary(user) || user?.role === Role.SUPER_ADMIN) && (
+                        {/* P11 — Orientation : secrétariats DG et directions, selon le circuit */}
+                        {((user?.role === Role.SECRETAIRE) || user?.role === Role.SUPER_ADMIN) && (
                           <>
-                            {isDGSecretary(user) && (
+                            {(user?.role === Role.SECRETAIRE) && (
                               <button
+                                disabled={!selectedOrientationAllowed}
                                 onClick={() => {
                                   setCourrierBulkActionType('orienter');
                                   setShowCourrierBulkModal(true);
                                 }}
-                                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors"
-                                title="Orienter les courriers selon leur destinataire (DG ou directeur de la direction)"
+                                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                title="Présenter les courriers au responsable de votre secrétariat, selon le circuit"
                               >
                                 <FontAwesomeIcon icon={faArrowRight} className="text-[10px]" />
                                 Orienter
@@ -9697,23 +9749,25 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                             {user?.role === Role.SUPER_ADMIN && (
                               <>
                                 <button
+                                disabled={!selectedOrientationAllowed}
                                   onClick={() => {
                                     setCourrierBulkActionType('orienter-dg');
                                     setShowCourrierBulkModal(true);
                                   }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors"
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                   title="Orienter les courriers vers le Directeur Général"
                                 >
                                   <FontAwesomeIcon icon={faArrowRight} className="text-[10px]" />
                                   Vers DG
                                 </button>
                                 <button
+                                disabled={!selectedOrientationAllowed}
                                   onClick={() => {
                                     setCourrierBulkActionType('orienter-direction');
                                     setCourrierBulkOrienterDirectionNom(null);
                                     setShowCourrierBulkModal(true);
                                   }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors"
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                   title="Orienter les courriers vers une direction"
                                 >
                                   <FontAwesomeIcon icon={faBuilding} className="text-[10px]" />
@@ -10335,7 +10389,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                               title={`Statut: ${getStatutLabel(courrier.statut)}`}
                             >
                               <FontAwesomeIcon icon={faInfoCircle} className="w-3.5 h-3.5" />
-                              <span className="truncate">{getStatutLabel(courrier.statut)}</span>
+                              <span className="truncate">{getStatutLabel(courrier.statut)}</span>{courrier.orientationAlreadyForwarded && <span className="normal-case tracking-normal text-emerald-800" title="Vous avez déjà transmis ce courrier à cette étape"> · Déjà orienté</span>}
                             </span>
                             {(() => {
                               const dynamicPriority = getDynamicPriorityValue(courrier);
@@ -10796,24 +10850,24 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                 <FontAwesomeIcon icon={faCopy} className="w-4 h-4 text-surface-500" />
                 Copier le numéro
               </button>
-              {(isDGSecretary(user) || user?.role === Role.SUPER_ADMIN) && (() => {
+              {((user?.role === Role.SECRETAIRE) || user?.role === Role.SUPER_ADMIN) && (() => {
                 if (!user) return null;
                 const c = contextMenu.courrier!;
                 const usersList = adminService.getAllUsers();
                 const cible = resolveOrientationTarget(c, usersList);
-                const alreadyOriented = cible
+                const alreadyOriented = laravelApiService.isConfigured() ? c.orientationAlreadyForwarded === true : cible
                   ? (cible.target.role === Role.DIRECTEUR_GENERAL
                     ? (courrierIdsAssignedToDG.has(String(c.id)) || contextMenuCourrierOrientedToDG)
                     : (courrierIdsAssignedToDirectors.has(String(c.id)) || contextMenuCourrierOrientedToDirector))
                   : false;
                 return (
                   <button
-                    disabled={alreadyOriented}
-                    title={alreadyOriented ? 'Déjà orienté' : (cible ? `Destinataire : ${cible.motif} → ${cible.target.nom}` : 'Destinataire non reconnu : choisir la cible')}
+                    disabled={alreadyOriented || !canOrientListedCourrier(c)}
+                    title={c.orientationAwaitingPreviousStep ? 'En attente des contrôles et validations précédents ; la transmission au Directeur sera disponible à réception dans votre secrétariat.' : !canOrientListedCourrier(c) ? 'Seuls les courriers en attente d’orientation peuvent être orientés.' : alreadyOriented ? 'Ce courrier a déjà été orienté par votre compte.' : laravelApiService.isConfigured() ? 'Consulter les responsables autorisés à l’étape actuelle' : alreadyOriented ? 'Déjà orienté' : (cible ? `Destinataire : ${cible.motif} → ${cible.target.nom}` : 'Destinataire non reconnu : choisir la cible')}
                     className="w-full text-left px-3 py-2 text-sm flex items-center gap-2 border-t border-surface-100 mt-1 pt-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-surface-50 text-amber-800 hover:bg-amber-50 disabled:hover:bg-surface-50"
                     onClick={async () => {
-                      if (alreadyOriented) return;
-                      if (!cible) {
+                      if (alreadyOriented || !canOrientListedCourrier(c)) return;
+                      if (laravelApiService.isConfigured() || !cible) {
                         // Repli manuel : ouvre la modale d'orientation avec ce courrier sélectionné
                         setContextMenu(prev => ({ ...prev, open: false }));
                         setSelectedCourriers(new Set([String(c.id)]));
@@ -10857,7 +10911,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                     }}
                   >
                     <FontAwesomeIcon icon={faArrowRight} className="w-4 h-4 text-amber-600" />
-                    {alreadyOriented ? 'Déjà orienté' : cible ? `Orienter vers ${cible.target.nom}` : 'Orienter (choisir la cible)'}
+                    {alreadyOriented ? 'Déjà orienté' : c.orientationAwaitingPreviousStep ? 'En attente de transmission' : !canOrientListedCourrier(c) ? 'Orientation indisponible' : laravelApiService.isConfigured() ? 'Orienter selon le circuit' : alreadyOriented ? 'Déjà orienté' : cible ? `Orienter vers ${cible.target.nom}` : 'Orienter (choisir la cible)'}
                   </button>
                 );
               })()}
@@ -11296,16 +11350,9 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                     className="w-full px-4 py-3 border-2 border-surface-200 rounded-xl focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 bg-white text-surface-700 font-medium transition-all duration-200 hover:border-surface-300 cursor-pointer shadow-sm"
                   >
                     <option value="">Sélectionner un statut</option>
-                    {Object.values(StatutCourrier).map(statut => (
+                    {courrierCycleStatuses.map(statut => (
                       <option key={statut} value={statut}>
-                        {statut === 'ENREGISTRE' ? 'Enregistré' :
-                         statut === 'EN_ATTENTE_DG' ? 'En attente DG' :
-                         statut === 'ORIENTE_DG' ? 'Orienté vers le DG' :
-                         statut === 'ORIENTE_DIRECTEUR' ? 'Orienté vers le Directeur' :
-                         statut === 'EN_TRAITEMENT' ? 'En traitement' :
-                         statut === 'ASSIGNE' ? 'Assigné' :
-                         statut === 'TRAITE' ? 'Traité' :
-                         statut === 'ARCHIVE' ? 'Archivé' : statut}
+                        {getStatutLabel(statut)}
                       </option>
                     ))}
                   </select>
@@ -11351,14 +11398,42 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
               ) : courrierBulkActionType === 'orienter' ? (
                 <div className="space-y-3">
                   <p className="text-sm text-surface-700">
-                    La cible de chaque courrier est déterminée par son <span className="font-semibold">destinataire</span> :
-                    Direction Générale → <span className="font-semibold">DG</span> ; direction X → <span className="font-semibold">directeur de X</span>.
-                    Une assignation en attente sera créée pour chaque courrier.
+                    Le prochain responsable dépend du destinataire et de l’étape active du circuit. Les validations prévues sont conservées.
                   </p>
                   <div className="max-h-56 overflow-y-auto border border-surface-200 rounded-xl divide-y divide-surface-100">
                     {Array.from(selectedCourriers).map(id => {
                       const courrier = courriers.find(c => String(c.id) === String(id));
                       if (!courrier) return null;
+                      if (laravelApiService.isConfigured()) {
+                        const entry=orientationOptions[String(courrier.id)];
+                        const options=entry?.options;
+                        return <div key={courrier.id} className="px-3 py-3 space-y-2">
+                          <div className="text-xs font-semibold text-surface-800">{courrierReferences(courrier)}</div>
+                          <p className="text-xs text-surface-500 break-words">Destinataire du courrier : {courrier.destinataire || 'non renseigné'}</p>
+                          {orientationOptionsLoading ? <p role="status" className="text-xs">Chargement des étapes autorisées…</p>
+                            : entry?.error ? <p role="alert" className="text-xs text-red-700">{entry.error}</p>
+                            : !options?.targets.length ? <p className="text-xs text-amber-800">{options?.blockedReason || 'Le circuit ne prévoit pas de transmission par votre compte à cette étape. Consultez le circuit du courrier.'}</p>
+                            : <>
+                              <label className="block text-xs font-medium" htmlFor={`orientation-target-${courrier.id}`}>Prochain responsable du circuit</label>
+                              <select id={`orientation-target-${courrier.id}`} value={orientManualByCourrier[courrier.id] || (options.targets.length===1?options.targets[0].id:'')}
+                                onChange={event=>setOrientManualByCourrier(prev=>({...prev,[courrier.id]:event.target.value}))}
+                                className="w-full min-w-0 max-w-full text-xs border border-surface-200 rounded-lg px-2 py-2 bg-white">
+                                <option value="">Choisir le responsable…</option>
+                                {options.targets.map(person=><option key={person.id} value={person.id}>{person.nom}</option>)}
+                              </select>
+                              {options.requiresDgAnnotation && <>
+                                <label className="block text-xs font-medium" htmlFor={`orientation-note-${courrier.id}`}>Instruction du DG</label>
+                                <select id={`orientation-note-${courrier.id}`} value={orientationAnnotations[courrier.id] || ''}
+                                  onChange={event=>setOrientationAnnotations(prev=>({...prev,[courrier.id]:event.target.value}))}
+                                  className="w-full min-w-0 max-w-full text-xs border border-surface-200 rounded-lg px-2 py-2 bg-white">
+                                  <option value="">Choisir l’instruction…</option>
+                                  {options.instructions.map(note=><option key={note.id} value={note.id}>{note.contenu.slice(0,120)}</option>)}
+                                </select>
+                                {!options.instructions.length && <p className="text-xs text-amber-800">Une instruction du DG est nécessaire avant cette affectation.</p>}
+                              </>}
+                            </>}
+                        </div>;
+                      }
                       const usersList = adminService.getAllUsers();
                       const cible = resolveOrientationTarget(courrier, usersList);
                       const already = cible
@@ -11450,13 +11525,14 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                   (courrierBulkActionType === 'statut' && !courrierBulkStatut) ||
                   (courrierBulkActionType === 'priorite' && !courrierBulkPriorite) ||
                   (courrierBulkActionType === 'orienter-direction' && !courrierBulkOrienterDirectionNom) ||
-                  (courrierBulkActionType === 'orienter' && selectedCourriers.size > 0 && Array.from(selectedCourriers).every(id => {
+                  (!laravelApiService.isConfigured() && courrierBulkActionType === 'orienter' && selectedCourriers.size > 0 && Array.from(selectedCourriers).every(id => {
                     const c = courriers.find(x => String(x.id) === String(id));
                     const cible = c ? resolveOrientationTarget(c, adminService.getAllUsers()) : null;
                     if (cible) return cible.target.role === Role.DIRECTEUR_GENERAL ? courrierIdsAssignedToDG.has(id) : courrierIdsAssignedToDirectors.has(id);
                     return !orientManualByCourrier[id];
                   })) ||
-                  (courrierBulkActionType === 'orienter-dg' && selectedCourriers.size > 0 && Array.from(selectedCourriers).every(id => courrierIdsAssignedToDG.has(id))) ||
+                  (!laravelApiService.isConfigured() && courrierBulkActionType === 'orienter-dg' && selectedCourriers.size > 0 && Array.from(selectedCourriers).every(id => courrierIdsAssignedToDG.has(id))) ||
+                  (laravelApiService.isConfigured() && ['orienter','orienter-dg','orienter-direction'].includes(courrierBulkActionType || '') && (!selectedOrientationAllowed || orientationOptionsLoading || Array.from(selectedCourriers).some(id => !orientationOptions[String(id)]?.options?.targets.length))) ||
                   bulkOrienterLoading
                 }
                 className={`px-6 py-2.5 text-white rounded-xl font-semibold shadow-lg transition-all duration-200 transform hover:scale-[1.02] active:scale-[0.98] disabled:from-surface-300 disabled:to-surface-400 disabled:cursor-not-allowed ${
@@ -12342,11 +12418,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                       <div>
                         <label className="block text-sm font-semibold text-slate-700 mb-2">Statut</label>
                         <div className="grid grid-cols-2 gap-2">
-                          <button onClick={() => handleFilterStatut(registreConfig.filterStatut === 'EN_ATTENTE_DG' ? 'ALL' : 'EN_ATTENTE_DG')} className={`px-3 py-2 rounded-lg text-sm font-medium ${registreConfig.filterStatut === 'EN_ATTENTE_DG' ? 'bg-blue-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>En attente</button>
-                          <button onClick={() => handleFilterStatut(registreConfig.filterStatut === 'EN_TRAITEMENT' ? 'ALL' : 'EN_TRAITEMENT')} className={`px-3 py-2 rounded-lg text-sm font-medium ${registreConfig.filterStatut === 'EN_TRAITEMENT' ? 'bg-blue-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>En cours</button>
-                          <button onClick={() => handleFilterStatut(registreConfig.filterStatut === 'TRAITE' ? 'ALL' : 'TRAITE')} className={`px-3 py-2 rounded-lg text-sm font-medium ${registreConfig.filterStatut === 'TRAITE' ? 'bg-blue-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>Terminé</button>
-                          <button onClick={() => handleFilterStatut(registreConfig.filterStatut === 'ARCHIVE' ? 'ALL' : 'ARCHIVE')} className={`px-3 py-2 rounded-lg text-sm font-medium ${registreConfig.filterStatut === 'ARCHIVE' ? 'bg-blue-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>Annulé</button>
-                          <button onClick={() => handleFilterStatut(registreConfig.filterStatut === 'ENREGISTRE' ? 'ALL' : 'ENREGISTRE')} className={`px-3 py-2 rounded-lg text-sm font-medium col-span-2 ${registreConfig.filterStatut === 'ENREGISTRE' ? 'bg-blue-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>Enregistre</button>
+                          {courrierCycleStatuses.map(status=><button key={status} onClick={()=>handleFilterStatut(registreConfig.filterStatut===status?'ALL':status)} className={`px-3 py-2 rounded-lg text-sm font-medium ${registreConfig.filterStatut===status?'bg-blue-500 text-white shadow-md':'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>{getStatutLabel(status)}</button>)}
                         </div>
                       </div>
                       <div>

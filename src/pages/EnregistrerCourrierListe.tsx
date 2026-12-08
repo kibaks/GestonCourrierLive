@@ -1,5 +1,6 @@
+import {registrationSender, registrationSections, internalRegistrationIssue, lockedRegistrationRecipient} from '../utils/registrationParties';
 import { internalEntityFields,cascadeForEntity } from '../utils/internalEntities';
-import {batchRequestId,batchSourceRow} from '../utils/batchRegistration';
+import {batchRequestId,batchSourceRow,batchContextRow,batchRegistrationFailure} from '../utils/batchRegistration';
 import {courrierReferences} from '../utils/courrierReferences';
 import { numberingRequest } from '../services/numberingService';
 import CourrierNumberingFields from '../components/CourrierNumberingFields';
@@ -67,7 +68,7 @@ const makeRow = (defaults: RowDefaults = {}): RowData => ({
 });
 const validate = (r: RowData, cols: ExtraFieldConfig[]): RowError => {
   const e: RowError = {};
-  for(const key of ['dateReception','objet','expediteur','destinataire'] as const)if(!r[key].trim())e[key]='Requis';
+  if(!r.dateReception.trim())e.dateReception='Requis';
   if(r.dateReception&&Number.isNaN(new Date(r.dateReception).getTime()))e.dateReception='Date invalide';
   for(const key of ['expediteur','destinataire'] as const)if(r[key].length>255)e[key]='255 caractères maximum';
   cols.forEach(col => {
@@ -101,23 +102,7 @@ const EnregistrerCourrierListe: React.FC = () => {
       direction: user?.direction ?? '',
       service: user?.service ?? '',
     };
-    if (user?.role === Role.SECRETAIRE) {
-      if (initSens === SensCourrier.ENTRANT) {
-        defaults.destinataire = 'Direction Générale';
-      } else {
-        defaults.expediteur = user.direction ?? '';
-      }
-    } else if (user?.role === Role.DIRECTEUR_GENERAL) {
-      if (initSens === SensCourrier.ENTRANT) {
-        defaults.destinataire = user.direction || 'Direction Générale';
-      }
-    } else if (user?.direction) {
-      if (initSens === SensCourrier.ENTRANT) {
-        defaults.destinataire = user.direction;
-      } else {
-        defaults.expediteur = user.direction;
-      }
-    }
+    defaults.expediteur = '';
     return defaults;
   };
 
@@ -196,7 +181,12 @@ const EnregistrerCourrierListe: React.FC = () => {
   const [entities, setEntities] = useState<EntiteOrganisationnelle[]>(() =>
     entiteOrganisationnelleService.getAllEntities().filter(e => e.actif !== false)
   );
-  const filterLevels = entiteTypeService.getActiveTypesForFilters();
+  const filterLevels = entiteTypeService.getActiveTypesForEntry();
+
+  useEffect(() => {
+    const sender=registrationSender(user,entities,entiteTypeService.getActiveTypesForEntry());
+    setRows(previous=>previous.map(row=>status[row.id]==='saved'||row.sens===SensCourrier.ENTRANT?row:{...row,expediteur:sender.name,entiteEmetteur:row.type===TypeCourrier.INTERNE?sender.cascade:{}}));
+  }, [user?.id,user?.nom,user?.entiteId,user?.direction,entities,rows.map(row=>row.type+row.sens).join('|')]);
 
   // Sens/type actifs (contrôlent les colonnes dynamiques)
   const [activeSens, setActiveSens] = useState<SensCourrier>(initSens);
@@ -232,6 +222,8 @@ const EnregistrerCourrierListe: React.FC = () => {
   const [formConfig, setFormConfig] = useState<ExtraFieldsBySensAndType | null>(null);
   const [extraColumns, setExtraColumns] = useState<ExtraFieldConfig[]>([]);
 
+  const canCreateExterne = user?.role === Role.SUPER_ADMIN || (user?.role === Role.SECRETAIRE && (user.estSecrétaireDG === true || user.direction === 'Direction Générale'));
+
   const allowed = user && [Role.SECRETAIRE, Role.SUPER_ADMIN, Role.DIRECTEUR_GENERAL].includes(user.role);
 
   // Champs structurels gérés par des colonnes fixes dédiées — ne pas les dupliquer
@@ -240,6 +232,7 @@ const EnregistrerCourrierListe: React.FC = () => {
   const INLINE_TYPES = new Set(['text', 'email', 'number', 'phone', 'url', 'date', 'datetime', 'select', 'radio', 'checkbox', 'slider', 'urgency', 'textarea']);
   // Champs essentiels à afficher dans le tableau (le reste va dans l'expandable)
   const ESSENTIAL_TABLE_FIELDS = new Set(['expediteur', 'destinataire', 'objet', 'referenceExterne', 'dateReception']);
+  const configuredField = (name: string) => extraColumns.find(field => field.name === name);
 
   const [referenceLoading, setReferenceLoading] = useState(true);
   const [referenceError, setReferenceError] = useState('');
@@ -257,7 +250,7 @@ const EnregistrerCourrierListe: React.FC = () => {
           : Promise.resolve()).then(() => {
           if (cancelled) return;
           setEntities(entiteOrganisationnelleService.getAllEntities().filter(e => e.actif !== false));
-          const loaded=entiteOrganisationnelleService.getAllEntities().filter(e=>e.actif!==false),levels=entiteTypeService.getActiveTypesForFilters();
+          const loaded=entiteOrganisationnelleService.getAllEntities().filter(e=>e.actif!==false),levels=entiteTypeService.getActiveTypesForEntry();
           setRows(previous=>previous.map(row=>{
             if(row.type!==TypeCourrier.INTERNE)return row;
             const infer=(name:string,existing:Record<string,string>)=>{
@@ -304,7 +297,7 @@ const EnregistrerCourrierListe: React.FC = () => {
   // Extraire les champs dynamiques sauf priorité
   useEffect(() => {
     if (!formConfig) return;
-    const sections = formConfig[activeSens]?.[activeType] ?? [];
+    const sections = registrationSections(formConfig[activeSens]?.[activeType] ?? [], activeSens, activeType);
     const seen = new Set<string>();
     const cols: ExtraFieldConfig[] = [];
     sections.forEach(section => {
@@ -328,16 +321,33 @@ const EnregistrerCourrierListe: React.FC = () => {
     setExtraColumns(cols);
   }, [formConfig, activeSens, activeType]);
 
-  // Synchroniser les lignes non sauvegardées avec les options globales Sens/Type
   useEffect(() => {
-    setRows(prev => prev.map(r => {
-      // Ne pas modifier les lignes déjà sauvegardées (vérification via closure sur status)
-      if (status[r.id]==='saved')return r;
-      if (r.sens === activeSens && r.type === activeType) return r;
-      // Mettre à jour le sens et type pour correspondre aux options globales
-      return { ...r, sens: activeSens, type: activeType };
-    }));
-  }, [activeSens, activeType]);
+    const urgency=extraColumns.find(field=>field.name.toLowerCase().includes('urgenc') || field.label?.toLowerCase().includes('urgenc'));
+    if(urgency)setRows(previous=>previous.map(row=>status[row.id]==='saved'||row.extraFields[urgency.name]!==undefined?row:{...row,extraFields:{...row.extraFields,[urgency.name]:'3'}}));
+  }, [extraColumns]);
+
+  const applyRegistrationContext = (nextSens: SensCourrier, requestedType: TypeCourrier) => {
+    if (savingLock.current) return;
+    const nextType = user && !canCreateExterne ? TypeCourrier.INTERNE : requestedType;
+    setActiveSens(nextSens);setActiveType(nextType);
+    const sender=registrationSender(user,entities,filterLevels);
+    const allowedFields=new Set(registrationSections(formConfig?.[nextSens]?.[nextType] || [], nextSens, nextType).flatMap(section=>section.columns.flatMap(column=>column.fields.map(field=>field.name))));
+    setRows(previous=>previous.map(row=>status[row.id]==='saved'||(row.sens===nextSens&&row.type===nextType)?row:{...batchContextRow(row,{sens:nextSens,type:nextType}),expediteur:nextSens===SensCourrier.ENTRANT?'':sender.name,destinataire:'',entiteEmetteur:nextSens===SensCourrier.SORTANT&&nextType===TypeCourrier.INTERNE?sender.cascade:{},entiteDestinataire:{},extraFields:Object.fromEntries(Object.entries(row.extraFields).filter(([name])=>allowedFields.has(name)))}));
+    setErrors(previous=>Object.fromEntries(Object.entries(previous).filter(([id])=>status[id]==='saved')));
+    setStatus(previous=>Object.fromEntries(Object.entries(previous).map(([id,state])=>[id,state==='saved'?state:'idle'])));
+    setBatchNotice('');
+  };
+  useEffect(() => {
+    const sens=urlSens && Object.values(SensCourrier).includes(urlSens)?urlSens:activeSens;
+    const type=urlType && Object.values(TypeCourrier).includes(urlType)?urlType:activeType;
+    applyRegistrationContext(sens,type);
+  }, [urlSens,urlType,user?.id]);
+  useEffect(() => { if (user && !canCreateExterne && activeType===TypeCourrier.EXTERNE) applyRegistrationContext(activeSens,TypeCourrier.INTERNE); },[user?.id,canCreateExterne,activeType]);
+
+  useEffect(() => {
+    const central=lockedRegistrationRecipient(activeType,activeSens,entities,registrationSender(user,entities,filterLevels).entity);
+    if(central){const cascade=cascadeForEntity(central.id,filterLevels,entities);setRows(previous=>previous.map(row=>status[row.id]==='saved'||(row.destinataire===central.nom&&JSON.stringify(row.entiteDestinataire)===JSON.stringify(cascade))?row:{...row,destinataire:central.nom,entiteDestinataire:cascade}));}
+  },[activeType,activeSens,entities,user?.entiteId,user?.direction,rows.length]);
 
   const upd = useCallback((id: string, f: keyof RowData, v: string) => {
     if(savingLock.current)return;
@@ -599,9 +609,11 @@ const EnregistrerCourrierListe: React.FC = () => {
     entities.filter(e => e.type === typeCode && e.actif !== false && (parentId ? e.parentId === parentId : true));
 
   const getParentIdForLevel = (levelIndex: number, cascade: Record<string, string>): string | undefined => {
-    if (levelIndex === 0) return undefined;
-    const parentType = filterLevels[levelIndex - 1];
-    return parentType ? cascade[parentType.code] : undefined;
+    for (let index = levelIndex - 1; index >= 0; index--) {
+      const selected = cascade[filterLevels[index].code];
+      if (selected) return selected;
+    }
+    return undefined;
   };
 
   const getDeepestEntityName = (cascade: Record<string, string>): string => {
@@ -828,12 +840,21 @@ const EnregistrerCourrierListe: React.FC = () => {
       setBatchNotice('Attendez le chargement complet du formulaire ou réessayez le chargement avant d’enregistrer.');
       return;
     }
+    const central=lockedRegistrationRecipient(activeType,activeSens,entities,registrationSender(user,entities,filterLevels).entity);
+    const submissionRows=rows.map(row=>status[row.id]==='saved'?row:{...batchContextRow(row,{type:activeType,sens:activeSens}),...(central?{destinataire:central.nom,entiteDestinataire:cascadeForEntity(central.id,filterLevels,entities)}:{})});
     setBatchNotice('');
     const newErr: Record<string, RowError> = {};
     let hasErr = false;
-    for (const r of rows) {
+    for (const r of submissionRows) {
       if (status[r.id] === 'saved') continue;
-      const e = validate(r, extraColumns); newErr[r.id] = e;
+      const e = validate(r, extraColumns);
+      if(r.type===TypeCourrier.INTERNE){
+        const selected=filterLevels.map(level=>entities.find(entity=>entity.id===r.entiteDestinataire[level.code])).filter((entity):entity is EntiteOrganisationnelle=>!!entity);
+        const recipient=selected[selected.length-1] || entities.find(entity=>entity.nom===r.destinataire.trim());
+        const issue=internalRegistrationIssue(r.sens===SensCourrier.ENTRANT?entities.find(entity=>entity.nom===r.expediteur.trim()):registrationSender(user,entities,filterLevels).entity,recipient);
+        if(issue)e.destinataire=issue;
+      }
+      newErr[r.id] = e;
       if (Object.keys(e).length) hasErr = true;
     }
     setErrors(newErr);
@@ -849,7 +870,7 @@ const EnregistrerCourrierListe: React.FC = () => {
     setSaving(true);
 
     // Filtrer les courriers en attente
-    const pendingRows = rows.filter(r => status[r.id] !== 'saved');
+    const pendingRows = submissionRows.filter(r => status[r.id] !== 'saved');
 
     if (laravelApiService.isConfigured() && pendingRows.length > 0) {
       // Vérifier que le token d'authentification est disponible
@@ -953,6 +974,7 @@ const EnregistrerCourrierListe: React.FC = () => {
       pendingRows.forEach(row=>batchRequestId(requestIdByRow,row.id,()=>crypto.randomUUID()));
 
 
+      const registrationFailures: Array<{id:string;reason:string}>=[];
       // Créer un courrier + uploader ses fichiers, puis mettre à jour le statut (fallback séquentiel)
       const saveSingleLaravel = async (r: RowData): Promise<Courrier | null> => {
         try {
@@ -964,13 +986,14 @@ const EnregistrerCourrierListe: React.FC = () => {
         } catch (error) {
           console.error('[SaveAll] Erreur création courrier:', error);
           setStatus(p => ({ ...p, [r.id]: 'error' }));
-          setErrors(previous=>({...previous,[r.id]:{...previous[r.id],_server:error instanceof Error?error.message:'Enregistrement impossible.'}}));
+          const reason=batchRegistrationFailure(error);registrationFailures.push({id:r.id,reason});
+          setErrors(previous=>({...previous,[r.id]:{...previous[r.id],_server:reason}}));
           return null;
         }
       };
 
       const created: Courrier[] = [];
-      let firstError: string | null = null;
+
 
       // Tentative en bulk : une seule requête API pour tous les courriers
       try {
@@ -1017,20 +1040,20 @@ const EnregistrerCourrierListe: React.FC = () => {
         for (let i = 0; i < pendingRows.length; i += BATCH) {
           const batch = pendingRows.slice(i, i + BATCH);
           const results = await Promise.all(batch.map(saveSingleLaravel));
-          results.forEach(c => { if (c) created.push(c); else if (!firstError) firstError = 'Échec enregistrement'; });
+          results.forEach(c => { if (c) created.push(c); });
         }
       }
 
       const successCount = created.length;
       console.log(`[SaveAll] Total opération : ${successCount}/${pendingRows.length} courriers sauvegardés en ${(performance.now() - saveStart).toFixed(0)}ms`);
 
-      if (firstError && successCount === 0) {
+      if (registrationFailures.length) {
         setDialog({
           isOpen: true,
           options: {
-            type: 'error',
-            title: 'Erreur lors de l\'enregistrement',
-            message: `Impossible d'enregistrer les courriers. Vérifiez la connexion à l'API.`,
+            type: successCount ? 'warning' : 'error',
+            title: successCount ? 'Enregistrement partiel' : 'Erreur lors de l\'enregistrement',
+            message: `${successCount ? successCount+' courrier(s) enregistré(s).\n' : ''}${registrationFailures.sort((a,b)=>rows.findIndex(row=>row.id===a.id)-rows.findIndex(row=>row.id===b.id)).map(failure=>'Ligne '+(rows.findIndex(row=>row.id===failure.id)+1)+' : '+failure.reason).join('\n')}\nVotre saisie est conservée. Corrigez les lignes signalées, puis réessayez.`,
             confirmText: 'OK',
             onConfirm: () => setDialog({ isOpen: false, options: { message: '' } }),
           }
@@ -1304,6 +1327,7 @@ const EnregistrerCourrierListe: React.FC = () => {
 
   const renderCourrierRow = (row: RowData, idx: number, level: number = 0) => {
     const st = status[row.id] || 'idle';
+    const fixedRecipient=st==='saved'?undefined:lockedRegistrationRecipient(row.type,row.sens,entities,registrationSender(user,entities,filterLevels).entity);
     const letterNumber = receipts[row.id]?.reference || letterNumbers[draftRows.findIndex(draft => draft.id === row.id)] || '';
     const err = errors[row.id] || {};
     const isDragged = draggedRowId === row.id;
@@ -1318,8 +1342,8 @@ const EnregistrerCourrierListe: React.FC = () => {
       <React.Fragment key={row.id}>
         <tr
           className={`${rowBg} ${lborder} hover:bg-blue-50/20 focus-within:bg-blue-50/60 focus-within:ring-2 focus-within:ring-blue-400/30 focus-within:border-blue-200 transition-all group ${isDragged ? 'cursor-grabbing' : 'cursor-grab'}`}
-          id={`batch-row-${row.id}`} tabIndex={-1} aria-label={`Courrier ligne ${rows.findIndex(item=>item.id===row.id)+1}`}
-          draggable={!saving&&st !== 'saved'}
+          data-entry-row="true" id={`batch-row-${row.id}`} tabIndex={-1} aria-label={`Courrier ligne ${rows.findIndex(item=>item.id===row.id)+1}`}
+          draggable={!saving&&st !== 'saved' && window.matchMedia('(min-width: 1024px)').matches}
           onDragStart={(e) => handleRowDragStart(e, row.id)}
           onDragEnd={handleRowDragEnd}
           style={{ marginLeft: `${level * 20}px` }}
@@ -1329,39 +1353,34 @@ const EnregistrerCourrierListe: React.FC = () => {
           </td>
           {/* Colonne 2: Expediteur/Destinataire */}
           <td className="px-2 py-1.5">
-            <div className="batch-letter-reference"><span>N° de lettre</span><strong>{letterNumberLoading ? 'Chargement…' : letterNumber || 'À définir dans le registre'}</strong></div>
-            {activeType === TypeCourrier.INTERNE ? (
-              <div className="batch-inline-entities">
-                <span className="batch-entity-caption">{row.sens===SensCourrier.ENTRANT?'Entité émettrice':'Entité destinataire'}</span>
-                {referenceLoading?<span role="status">Chargement de la structure…</span>:filterLevels.map((entityLevel,levelIndex)=>{
-                  const cascade=row.sens===SensCourrier.ENTRANT?row.entiteEmetteur:row.entiteDestinataire;
-                  const parent=getParentIdForLevel(levelIndex,cascade);
-                  if(levelIndex&&!parent)return null;
-                  const options=getEntitiesForLevel(entityLevel.code,parent);
-                  return <label key={entityLevel.code} htmlFor={`batch-entity-${row.id}-${entityLevel.code}`}><span>{entityLevel.libelleSingulier}</span><select id={`batch-entity-${row.id}-${entityLevel.code}`} aria-label={entityLevel.libelleSingulier+' — ligne '+(rows.findIndex(item=>item.id===row.id)+1)} value={cascade[entityLevel.code]||''} onChange={event=>row.sens===SensCourrier.ENTRANT?updEntiteEmetteur(row.id,entityLevel.code,event.target.value,levelIndex):updEntiteDestinataire(row.id,entityLevel.code,event.target.value,levelIndex)} disabled={saving||st==='saved'||referenceLoading}><option value="">Choisir…</option>{options.map(entity=><option key={entity.id} value={entity.id}>{entity.nom}</option>)}</select></label>;
+            <div className="mb-2 rounded-lg bg-surface-50 p-2"><span className="block text-xs text-slate-500">{row.sens===SensCourrier.ENTRANT?'Destinataire automatique':'Expéditeur automatique'}</span><strong className="block break-words text-sm">{(row.sens===SensCourrier.ENTRANT?row.destinataire:row.expediteur) || (referenceLoading ? 'Chargement de l’entité…' : 'Entité non renseignée')}</strong><span className="text-xs text-slate-500">Non modifiable</span></div><div className="batch-letter-reference"><span>N° de lettre</span><strong>{letterNumberLoading ? 'Chargement…' : letterNumber || 'À définir dans le registre'}</strong></div>
+            {row.type === TypeCourrier.INTERNE && <div className="mt-2 text-sm"><span className="block text-xs text-slate-500">{row.sens===SensCourrier.ENTRANT?'Expéditeur':'Destinataire'}</span><span className="block break-words">{(row.sens===SensCourrier.ENTRANT?row.expediteur:row.destinataire) || 'À compléter dans les détails'}</span>{!(row.sens===SensCourrier.ENTRANT?row.expediteur:row.destinataire)&&<button type="button" disabled={saving||st==='saved'} className="mt-1 text-blue-700 underline" onClick={()=>setExpanded(previous=>({...previous,[row.id]:true}))}>Renseigner dans les détails</button>}</div>}
+            {extraColumns.filter(field => (field.name === 'destinataire' || field.name === 'expediteur') && row.type !== TypeCourrier.INTERNE).map(participant => {
+              const name = participant.name as 'expediteur' | 'destinataire';
+              const field = configuredField(name);
+              if (!field) return null;
+              const cascade = name === 'expediteur' ? row.entiteEmetteur : row.entiteDestinataire;
+              return activeType === TypeCourrier.INTERNE ? <div key={name} className="batch-inline-entities">
+                <span className="batch-entity-caption">{field.label}{field.required ? ' *' : ''}</span>
+                {referenceLoading ? <span role="status">Chargement de la structure…</span> : filterLevels.map((entityLevel,levelIndex) => {
+                  const parent = getParentIdForLevel(levelIndex,cascade);
+                  if(levelIndex && (!parent || !getEntitiesForLevel(entityLevel.code,parent).length)) return null;
+                  return <label key={entityLevel.code} htmlFor={`batch-${name}-${row.id}-${entityLevel.code}`}><span>{entityLevel.libelleSingulier}</span><select id={`batch-${name}-${row.id}-${entityLevel.code}`} value={cascade[entityLevel.code] || ''} onChange={event => name === 'expediteur' ? updEntiteEmetteur(row.id,entityLevel.code,event.target.value,levelIndex) : updEntiteDestinataire(row.id,entityLevel.code,event.target.value,levelIndex)} disabled={saving || st === 'saved' || referenceLoading}><option value="">Choisir…</option>{getEntitiesForLevel(entityLevel.code,parent).map(entity => <option key={entity.id} value={entity.id}>{entity.nom}</option>)}</select></label>;
                 })}
-                {(err.expediteur||err.destinataire)&&<span role="alert" className="text-xs text-red-600">{err.expediteur||err.destinataire}</span>}
-              </div>
-            ) : (
-              <MaterialInput
-                label={row.sens === SensCourrier.ENTRANT ? 'Expéditeur' : 'Destinataire'}
-                value={row.sens === SensCourrier.ENTRANT ? row.expediteur : row.destinataire}
-                onChange={e => upd(row.id, row.sens === SensCourrier.ENTRANT ? 'expediteur' : 'destinataire', e.target.value)}
-                disabled={saving || st === 'saved'}
-                error={err.expediteur || err.destinataire}
-              />
-            )}
+                {err[name] && <span role="alert" className="text-xs text-red-600">{err[name]}</span>}
+              </div> : <div key={name}><MaterialInput label={field.label} required={field.required} value={row[name]} onChange={event => upd(row.id,name,event.target.value)} disabled={saving || st === 'saved' || (name==='destinataire' && !!fixedRecipient)} error={err[name]} />{name==='destinataire' && !!fixedRecipient && <p className="mt-1 text-xs text-slate-500">Réception initiale par la Direction Générale, avant orientation interne.</p>}</div>;
+            })}
           </td>
           {/* Colonne 3: Objet */}
           <td className="px-2 py-1.5">
-            <MaterialInput
-              label="Objet du courrier"
-              required className="batch-object-input"
+            {configuredField('objet') && <MaterialInput
+              label={configuredField('objet')!.label}
+              required={configuredField('objet')!.required} className="batch-object-input"
               value={row.objet}
               onChange={e => upd(row.id, 'objet', e.target.value)}
               disabled={saving || st === 'saved'}
               error={err.objet}
-            />
+            />}
 
           </td>
           {/* Colonne 4: Urgence (depuis extraFields) */}
@@ -1423,63 +1442,36 @@ const EnregistrerCourrierListe: React.FC = () => {
                 </div>
                 <div className="batch-detail-body">
                   <div className="batch-detail-reference"><label>N° de lettre administratif<input readOnly aria-label={`Numéro de lettre de la ligne ${rows.findIndex(item=>item.id===row.id)+1}`} value={letterNumber} placeholder={letterNumberLoading ? 'Chargement du numéro…' : 'Sélectionner le registre du lot'} /></label><span>Prérempli selon les paramètres · confirmé à l’enregistrement</span></div>
-                  <div className="batch-section-label"><span>01</span> Correspondance</div>
-                  <div className="batch-correspondence-fields">
-                    <MaterialInput required label={row.sens===SensCourrier.ENTRANT?'Destinataire':'Expéditeur'} value={row.sens===SensCourrier.ENTRANT?row.destinataire:row.expediteur} onChange={e=>upd(row.id,row.sens===SensCourrier.ENTRANT?'destinataire':'expediteur',e.target.value)} disabled={saving||st==='saved'} error={row.sens===SensCourrier.ENTRANT?err.destinataire:err.expediteur}/>
-                    <MaterialInput required type="date" label="Date de réception" value={row.dateReception.slice(0,10)} onChange={e=>upd(row.id,'dateReception',e.target.value)} disabled={saving||st==='saved'} error={err.dateReception}/>
-                    <MaterialInput label="Référence du document d’origine" value={row.referenceExterne} onChange={e=>upd(row.id,'referenceExterne',e.target.value)} disabled={saving||st==='saved'}/>
-                  </div>
-                  <div className="batch-section-label"><span>02</span> Organisation et classement</div>
-                  <div className="batch-classification-fields">
-                    <label className="text-xs font-semibold text-slate-600">Dossier<select value={row.folderId} onChange={e=>upd(row.id,'folderId',e.target.value)} className={sel}><option value="">Non classé</option>{folders.map(folder=><option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></label>
-                    {row.type !== TypeCourrier.INTERNE && <>
-                    <label className="text-xs font-semibold text-slate-600">Direction chargée du courrier<select className={sel+' mt-1'} value={row.direction} onChange={e=>upd(row.id,'direction',e.target.value)} disabled={saving||st==='saved'}><option value="">Choisir une direction</option>{Array.from(new Set([...directions.map(direction=>direction.nom),...entities.filter(entity=>['direction','direction_generale'].includes(entity.type)).map(entity=>entity.nom),...(row.direction?[row.direction]:[])])).sort().map(direction=><option key={direction} value={direction}>{direction}</option>)}</select></label>
-                    <label className="text-xs font-semibold text-slate-600">Service chargé du courrier<select className={sel+' mt-1'} value={row.service} onChange={e=>upd(row.id,'service',e.target.value)} disabled={saving||st==='saved'}><option value="">Choisir un service</option>{Array.from(new Set([...svcList.map(service=>service.nom),...(row.service?[row.service]:[])])).sort().map(service=><option key={service} value={service}>{service}</option>)}</select></label>
-                    </>}
-                  </div>
-                  {/* ── Niveau d'urgence ── */}
-                  {(() => {
-                    const urgCol = extraColumns.find(c => c.name.toLowerCase().includes('urgenc') || c.label?.toLowerCase().includes('urgenc'));
-                    if (!urgCol) return null;
-                    const val = row.extraFields[urgCol.name] ?? '';
-                    const numVal = Math.max(1, Math.min(5, Number(val) || 3));
-                    const labels = ['Très faible', 'Faible', 'Moyenne', 'Élevée', 'Urgente'];
-                    const colors = ['#10b981', '#22c55e', '#3b82f6', '#f59e0b', '#ef4444'];
-                    return (
-                      <div className="border-t border-surface-200 pt-4">
-                        <label className="block text-xs font-bold text-surface-600 mb-2 uppercase tracking-wide">{urgCol.label}</label>
-                        <div className="flex items-center gap-3">
-                          <span className="text-xs font-medium px-2 py-1 rounded-full" style={{backgroundColor: colors[numVal-1] + '20', color: colors[numVal-1]}}>
-                            {labels[numVal-1]}
-                          </span>
-                          <input
-                            type="range" min={1} max={5} step={1}
-                            value={numVal}
-                            disabled={saving || st === 'saved'}
-                            onChange={e => updExtra(row.id, urgCol.name, e.target.value)}
-                            style={{background: `linear-gradient(to right, ${colors[numVal-1]} ${((numVal-1)/4)*100}%, #e2e8f0 ${((numVal-1)/4)*100}%)`}}
-                            className="flex-1 h-2 rounded-full appearance-none cursor-pointer disabled:cursor-not-allowed"
-                          />
-                          <span className="text-xs font-bold text-surface-500">{numVal}/5</span>
-                        </div>
-                      </div>
-                    );
-                  })()}
-                  {/* ── Autres champs dynamiques ── */}
-                  {extraColumns.filter(col => !ESSENTIAL_TABLE_FIELDS.has(col.name) && !col.name.toLowerCase().includes('urgenc') && !col.label?.toLowerCase().includes('urgenc')).length > 0 && (
-                    <div className="border-t border-surface-200 pt-4 mt-4">
-                      <p className="text-xs font-bold text-surface-600 mb-3 uppercase tracking-wide">Autres informations</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        {extraColumns.filter(col => !ESSENTIAL_TABLE_FIELDS.has(col.name) && !col.name.toLowerCase().includes('urgenc') && !col.label?.toLowerCase().includes('urgenc')).map(col => {
+                  {(registrationSections(formConfig?.[activeSens]?.[activeType] || [], activeSens, activeType)).map(section => <section key={section.id} className="border-t border-surface-200 pt-4 mt-4" style={section.style}>
+                    {section.label && <h4 className="text-sm font-bold text-slate-800 mb-3">{section.label}</h4>}
+                    {section.placeholder && <p className="text-sm text-slate-500 mb-3">{section.placeholder}</p>}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                      {section.columns.map(column => <div key={column.id} className={`space-y-4 ${['lg:col-span-1','lg:col-span-2','lg:col-span-3','lg:col-span-4','lg:col-span-5','lg:col-span-6','lg:col-span-7','lg:col-span-8','lg:col-span-9','lg:col-span-10','lg:col-span-11','lg:col-span-12'][Math.max(1,Math.min(12,column.width || 12))-1]}`} style={column.style}>
+                        {column.fields.filter(field => INLINE_TYPES.has(field.type || 'text')).map(col => {
                           const isDirect = DIRECT_ROW_KEYS.has(col.name);
                           const val = isDirect ? String(row[col.name as keyof RowData] ?? '') : (row.extraFields[col.name] ?? '');
                           const errMsg = err[col.name];
-                          const dis = saving || st === 'saved';
+                          const dis = saving || st === 'saved' || (col.name==='destinataire' && !!fixedRecipient);
                           const chg = (v: string) => isDirect ? upd(row.id, col.name as keyof RowData, v) : updExtra(row.id, col.name, v);
                           const inp = `w-full px-3 py-2 rounded-xl border-2 text-sm focus:outline-none ${errMsg ? 'border-red-300 bg-red-50' : 'border-surface-200'} ${dis ? 'opacity-60 cursor-not-allowed' : ''}`;
                           return (
                             <div key={col.name}>
-                              {col.type === 'select' && col.options?.length ? (
+                              {col.name==='destinataire' && fixedRecipient ? (
+                                <div><label className="block text-sm font-medium" htmlFor={`locked-recipient-${row.id}`}>{col.label}{col.required?' *':''}</label><input id={`locked-recipient-${row.id}`} value={fixedRecipient.nom} readOnly className="mt-1 w-full rounded-xl border bg-surface-50 px-3 py-2 text-slate-900"/><p className="mt-1 text-xs text-slate-600">Destinataire fixé à la Direction Générale.</p></div>
+                              ) : row.type === TypeCourrier.INTERNE && ['expediteur','destinataire'].includes(col.name) ? (
+                                <div className="batch-inline-entities">
+                                  <span className="batch-entity-caption">{col.label}{col.required ? ' *' : ''}</span>
+                                  {filterLevels.map((entityLevel,levelIndex) => {
+                                    const cascade = col.name === 'expediteur' ? row.entiteEmetteur : row.entiteDestinataire;
+                                    const parent = getParentIdForLevel(levelIndex,cascade);
+                                    if(levelIndex && (!parent || !getEntitiesForLevel(entityLevel.code,parent).length)) return null;
+                                    const options = getEntitiesForLevel(entityLevel.code,parent);
+                                    if(levelIndex && options.length === 0) return null;
+                                    return <label key={entityLevel.code} htmlFor={`batch-detail-${col.name}-${row.id}-${entityLevel.code}`}><span>{entityLevel.libelleSingulier}</span><select id={`batch-detail-${col.name}-${row.id}-${entityLevel.code}`} value={cascade[entityLevel.code] || ''} onChange={event => col.name === 'expediteur' ? updEntiteEmetteur(row.id,entityLevel.code,event.target.value,levelIndex) : updEntiteDestinataire(row.id,entityLevel.code,event.target.value,levelIndex)} disabled={dis}><option value="">Choisir…</option>{options.map(entity => <option key={entity.id} value={entity.id}>{entity.nom}</option>)}</select></label>;
+                                  })}
+                                  {errMsg && <p role="alert" className="text-sm text-red-700">{errMsg}</p>}
+                                </div>
+                              ) : col.type === 'select' && col.options?.length ? (
                                 <MaterialInput label={col.label} value={val} onChange={e => chg(e.target.value)} disabled={dis} error={errMsg} required={col.required} type="select">
                                   <option value="">— Sélectionner —</option>
                                   {col.options.map(o => <option key={o} value={o}>{o}</option>)}
@@ -1488,8 +1480,8 @@ const EnregistrerCourrierListe: React.FC = () => {
                                 <MaterialDateTimeField value={val} onChange={(v) => chg(v || '')} label={col.label} disabled={dis} />
                               ) : col.type === 'textarea' ? (
                                 <MaterialInput label={col.label} value={val} onChange={e => chg(e.target.value)} disabled={dis} error={errMsg} required={col.required} multiline rows={3} placeholder={col.placeholder} />
-                              ) : col.type === 'slider' ? (
-                                <label className="block text-sm text-slate-700">{col.label} : {val || col.min || 0}<input type="range" className="mt-2 w-full accent-blue-600" min={col.min ?? 0} max={col.max ?? 100} step={col.step ?? 1} value={val || col.min || 0} onChange={e => chg(e.target.value)} disabled={dis} /></label>
+                              ) : (col.type === 'slider' || col.name.toLowerCase().includes('urgenc') || col.label?.toLowerCase().includes('urgenc')) ? (
+                                <label className="block text-sm text-slate-700">{col.label} : {val || col.min || (col.name.toLowerCase().includes('urgenc') ? 3 : 0)}<input type="range" className="mt-2 w-full accent-blue-600" min={col.min ?? (col.name.toLowerCase().includes('urgenc') ? 1 : 0)} max={col.max ?? (col.name.toLowerCase().includes('urgenc') ? 5 : 100)} step={col.step ?? 1} value={val || col.min || (col.name.toLowerCase().includes('urgenc') ? 3 : 0)} onChange={e => chg(e.target.value)} disabled={dis} /></label>
                               ) : col.type === 'radio' && col.options?.length && col.options.length === 2 ? (
                                 <label className={`relative inline-flex items-center cursor-pointer ${dis ? 'cursor-not-allowed opacity-60' : ''}`}>
                                   <input
@@ -1531,9 +1523,9 @@ const EnregistrerCourrierListe: React.FC = () => {
                             </div>
                           );
                         })}
-                      </div>
+                      </div>)}
                     </div>
-                  )}
+                  </section>)}
                   {/* ── Fichiers attachés ── */}
                   <div className="border-t border-surface-200 pt-4 mt-4">
                     <div className="flex items-center justify-between mb-3">
@@ -1620,7 +1612,7 @@ const EnregistrerCourrierListe: React.FC = () => {
       {/* Header */}
       <div className="bg-white/95 backdrop-blur border-b border-surface-200 shadow-sm sticky top-0 z-20">
         <div className="px-4 sm:px-6 py-3 flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0 w-full sm:w-auto">
             <button onClick={() => navigate('/enregistrer')} className="p-2 rounded-xl hover:bg-surface-100 text-surface-400 hover:text-surface-700 transition-colors">
               <FontAwesomeIcon icon={faArrowLeft} />
             </button>
@@ -1628,7 +1620,7 @@ const EnregistrerCourrierListe: React.FC = () => {
               <FontAwesomeIcon icon={faListAlt} className="text-white" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-base font-bold text-surface-900">Enregistrement en liste</h1>
                 <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${
                   activeSens === SensCourrier.ENTRANT ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'
@@ -1637,14 +1629,14 @@ const EnregistrerCourrierListe: React.FC = () => {
                   {activeType === TypeCourrier.INTERNE ? 'Interne' : 'Externe'}
                 </span>
               </div>
-              <p className="text-xs text-surface-400 mt-0.5">
+              <p className="text-sm leading-relaxed text-slate-600 mt-1">
                 {rows.length} courrier{rows.length > 1 ? 's' : ''}
                 {' · '}{rows.filter(r => status[r.id] === 'saved').length} enregistré{rows.filter(r => status[r.id] === 'saved').length !== 1 ? 's' : ''}
                 {user?.direction ? ` · ${user.direction}` : ''}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="batch-header-actions flex items-center gap-2 flex-wrap">
             {savedCount > 0 && (
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-sm font-semibold border border-emerald-200">
                 <FontAwesomeIcon icon={faCheckCircle} />{savedCount} enregistré{savedCount > 1 ? 's' : ''}
@@ -1682,7 +1674,7 @@ const EnregistrerCourrierListe: React.FC = () => {
           <span className="text-xs font-bold text-surface-400 uppercase tracking-widest">Type</span>
           <div className="flex items-center bg-surface-100 rounded-xl p-0.5">
             {Object.values(SensCourrier).map(s => (
-              <button disabled={saving} key={s} onClick={() => setActiveSens(s)}
+              <button disabled={saving} key={s} onClick={() => applyRegistrationContext(s,activeType)}
                 className={`px-3 py-1.5 rounded-[10px] text-xs font-bold transition-all ${
                   activeSens === s
                     ? 'bg-white shadow text-blue-600 border border-surface-200'
@@ -1694,7 +1686,7 @@ const EnregistrerCourrierListe: React.FC = () => {
           </div>
           <div className="flex items-center bg-surface-100 rounded-xl p-0.5">
             {Object.values(TypeCourrier).map(t => (
-              <button disabled={saving} key={t} onClick={() => setActiveType(t)}
+              <button title={t === TypeCourrier.EXTERNE && !canCreateExterne ? 'Réservé au secrétariat DG et à l’administrateur' : undefined} disabled={saving || (t === TypeCourrier.EXTERNE && !canCreateExterne)} key={t} onClick={() => applyRegistrationContext(activeSens,t)}
                 className={`px-3 py-1.5 rounded-[10px] text-xs font-bold transition-all ${
                   activeType === t
                     ? 'bg-white shadow text-indigo-600 border border-surface-200'
@@ -1727,7 +1719,7 @@ const EnregistrerCourrierListe: React.FC = () => {
           <thead>
             <tr className="bg-gradient-to-r from-surface-50 to-surface-50/50 border-b-2 border-surface-100">
               <th className="px-3 py-3 text-center w-10 text-xs font-bold text-surface-400">#</th>
-              <th className="px-3 py-3 text-left text-xs font-bold text-surface-600 uppercase tracking-wider">{activeSens === SensCourrier.ENTRANT ? 'N° de lettre / Expéditeur' : 'N° de lettre / Destinataire'}</th>
+              <th className="px-3 py-3 text-left text-xs font-bold text-surface-600 uppercase tracking-wider">{['N° de lettre', ...extraColumns.filter(field => field.name === 'expediteur' || field.name === 'destinataire').map(field => field.label)].join(' / ')}</th>
               <th className="px-3 py-3 text-left w-64 text-xs font-bold text-surface-600 uppercase tracking-wider">Objet</th>
               <th className="px-3 py-3 text-center w-28 text-xs font-bold text-surface-600 uppercase tracking-wider">Urgence</th>
               <th className="px-3 py-3 text-left w-40 text-xs font-bold text-surface-600 uppercase tracking-wider">Catégorie</th>

@@ -183,6 +183,7 @@ export interface Service {
 }
 
 export interface CategorieFichier {
+  receiptAlreadyExists?: boolean;
   id: string;
   nom: string;
   type: 'categorie' | 'fichier';
@@ -209,6 +210,9 @@ export interface CategorieCourrier {
 }
 
 export interface Courrier {
+  orientationAlreadyForwarded?: boolean;
+  orientationPendingReception?: boolean;
+  orientationAwaitingPreviousStep?: boolean;
   isRead?: boolean;
   readAt?: string | null;
   id: string;

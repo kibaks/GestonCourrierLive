@@ -1,4 +1,4 @@
-import { getAuthToken, getBaseUrl } from './laravelApiService';
+import { getAuthToken, getBaseUrl, apiFetch } from './laravelApiService';
 import { Utilisateur } from '../types';
 export type Channels = { app: boolean; email: boolean; sms: boolean; whatsapp: boolean };
 export interface Profile extends Utilisateur {
@@ -8,15 +8,15 @@ export interface Profile extends Utilisateur {
   emailVerified: boolean; twoFactorEnabled: boolean; notificationPreferences: Record<string, Channels>;
 }
 export interface Communications {
-  mail: { enabled: boolean; host: string; port: number; encryption: string; username: string; password: string; fromAddress: string; fromName: string; hasSecret?: boolean };
+  mail: { provider?: 'smtp' | 'gmail'; googleClientId?: string; googleClientSecret?: string; googleRefreshToken?: string; hasGoogleClientSecret?: boolean; hasGoogleRefreshToken?: boolean; enabled: boolean; host: string; port: number; encryption: string; username: string; password: string; fromAddress: string; fromName: string; hasSecret?: boolean };
   sms: { mode: 'test' | 'live'; enabled: boolean; sid: string; token: string; from: string; hasSecret?: boolean };
-  whatsapp: { enabled: boolean; from: string; contentSid: string };
+  whatsapp: { enabled: boolean; provider: 'twilio' | 'meta'; from: string; contentSid: string; accessToken: string; phoneNumberId: string; apiVersion: string; templateName: string; language: string; hasSecret?: boolean };
 }
 export async function profileRequest<T>(path: string, body?: unknown, method = 'POST', signal?: AbortSignal): Promise<T> {
   const base = getBaseUrl();
   if (!base) throw new Error('API non configurée.');
   const multipart = body instanceof FormData;
-  const response = await fetch(`${base}/api/${path}`, {
+  const response = await apiFetch(`${base}/api/${path}`, {
     method: body === undefined ? 'GET' : method, signal,
     headers: { Accept: 'application/json', ...(!multipart ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${getAuthToken() || ''}` },
     body: body === undefined ? undefined : multipart ? body : JSON.stringify(body),
