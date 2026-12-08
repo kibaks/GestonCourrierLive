@@ -48,7 +48,7 @@ const formSteps = [
   { id: 3, title: 'Confirmation', description: 'Vérification finale', icon: faCheck }
 ];
 
-const GestionUtilisateurs: React.FC = () => {
+const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employeeDirectory = false }) => {
   const { user } = useAuth();
   const [users, setUsers] = useState<Utilisateur[]>([]);
   const [showForm, setShowForm] = useState(false);
@@ -857,7 +857,7 @@ const GestionUtilisateurs: React.FC = () => {
           </div>
           <div>
             <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-              Gestion des utilisateurs
+              {employeeDirectory ? 'Employés de l’ARMP' : 'Gestion des utilisateurs'}
             </h2>
             <p className="text-slate-500 mt-0.5 text-sm">
               Comptes, rôles et accès — vue centralisée
@@ -890,7 +890,7 @@ const GestionUtilisateurs: React.FC = () => {
           className="inline-flex items-center gap-2 px-5 py-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white rounded-xl font-semibold shadow-lg shadow-blue-500/25 hover:from-blue-700 hover:to-blue-800 hover:shadow-xl hover:shadow-blue-500/30 transition-all border border-blue-500/20"
         >
           <FontAwesomeIcon icon={faUserPlus} className="w-4 h-4" />
-          Nouvel utilisateur
+          {employeeDirectory ? 'Ajouter un employé' : 'Nouvel utilisateur'}
         </button>
         <button
           onClick={handleExportIdentifiants}

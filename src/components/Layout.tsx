@@ -287,6 +287,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     { path: '/workflow', label: 'Annotations', icon: faSyncAlt, hiddenForRoles: [Role.SECRETAIRE] as Role[] },
     { path: '/planning', label: 'Planning', icon: faCalendar, hiddenForRoles: [Role.SECRETAIRE] as Role[] },
     { path: '/notifications', label: 'Notifications', icon: faBell },
+    { path: '/employes', label: 'Employés de l’ARMP', icon: faUser, roles: [Role.SUPER_ADMIN, Role.DIRECTEUR_GENERAL] as Role[] },
     { path: '/parametres', label: 'Paramètres', icon: faCog, roles: [Role.SUPER_ADMIN, Role.DIRECTEUR_GENERAL] as Role[] }
   ];
 
@@ -299,6 +300,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     : pathname === '/registre' ? 'Registre des Courriers'
     : pathname === '/cahier-registre' ? 'Cahier Registre'
     : pathname === '/rappels' ? 'Rappels'
+    : pathname === '/employes' ? 'Employés de l’ARMP'
     : pathname === '/archives' ? 'Archives' : pathname === '/organigramme' ? 'Organigramme' : pathname === '/workflow' ? 'Annotations' : pathname === '/planning' ? 'Planning' : pathname === '/notifications' ? 'Notifications' : pathname === '/parametres' ? 'Paramètres' : pathname === '/profil' ? 'Mon profil' : 'Tableau de bord';
 
   return (
