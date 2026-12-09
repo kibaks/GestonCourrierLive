@@ -1,7 +1,7 @@
 import {courrierStatusLabel, courrierCycleStatuses, matchesCourrierStatus, canOrientListedCourrier} from '../utils/courrierStatus';
 import CourrierDrawer from '../components/courriers/CourrierDrawer';
-import CourrierQuickView from '../components/courriers/CourrierQuickView';
-import { formatFieldValue as formatPreviewValue } from '../utils/courrierPreview';
+import CourrierQuickView, { UrgencyMeter } from '../components/courriers/CourrierQuickView';
+import { formatFieldValue as formatPreviewValue, isUrgencyField, urgencyGauge } from '../utils/courrierPreview';
 import { markCourrierRead, COURRIER_READ_EVENT } from '../services/courrierReadService';
 import CourrierSummary, { CourrierCorrespondents } from '../components/courriers/CourrierSummary';
 import { courrierReferences, courrierSearchReferences } from '../utils/courrierReferences';
@@ -13618,7 +13618,11 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                   return iconMap[iconName] || null;
                 };
 
-                const rows = displayFields.map(field => ({ field, value: formatPreviewValue(getFieldValue(courrier, field.name), field.type) }));
+                const rows = displayFields.map(field => {
+                  const raw = getFieldValue(courrier, field.name);
+                  const gauge = isUrgencyField(field) ? urgencyGauge(raw, field) : null;
+                  return { field, gauge, value: gauge ? gauge.label : formatPreviewValue(raw, field.type, { max: field.max }) };
+                });
                 const filled = rows.filter(row => row.value);
                 const empty = rows.filter(row => !row.value);
 
@@ -13641,7 +13645,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                       <p className="text-gray-500 text-sm">Aucune information n’a encore été renseignée.</p>
                     ) : (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {filled.map(({ field, value }) => {
+                        {filled.map(({ field, value, gauge }) => {
                           const IconComponent = getIcon(field.icon);
                           return (
                             <div key={field.id}>
@@ -13649,7 +13653,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                                 {IconComponent && <FontAwesomeIcon icon={IconComponent} className="text-gray-400" />}
                                 {field.label}
                               </div>
-                              <p className="text-sm font-medium text-gray-900">{value}</p>
+                              {gauge ? <UrgencyMeter gauge={gauge} /> : <p className="text-sm font-medium text-gray-900">{value}</p>}
                             </div>
                           );
                         })}

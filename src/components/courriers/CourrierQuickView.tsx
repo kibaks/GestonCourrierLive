@@ -5,7 +5,7 @@ import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import { CategorieFichier, Courrier, Priorite, SensCourrier, TypeCourrier, WorkflowEtape } from '../../types';
 import { categorieFichierService } from '../../services/categorieFichierService';
 import { laravelApiService } from '../../services/laravelApiService';
-import { fileExtension, formatBytes, formatDate, mimeForExtension, orderedFiles, previewKind, stripHtml, workflowStatusLabel } from '../../utils/courrierPreview';
+import { fileExtension, formatBytes, formatDate, mimeForExtension, orderedFiles, previewKind, stripHtml, workflowStatusLabel, type UrgencyGauge } from '../../utils/courrierPreview';
 import './courrier-quickview.css';
 
 type Props = {
@@ -36,6 +36,18 @@ function fileIcon(extension: string): IconDefinition {
   if (previewKind(extension) === 'image') return faFileImage;
   if (previewKind(extension) === 'text') return faFileAlt;
   return faFile;
+}
+
+/** Jauge d'urgence : un cran par niveau, rempli jusqu'au niveau du courrier, avec son libellé. */
+export function UrgencyMeter({ gauge }: { gauge: UrgencyGauge }) {
+  return (
+    <div className={`cqv-urgency is-${gauge.tone}`} role="meter" aria-valuemin={1} aria-valuemax={gauge.max} aria-valuenow={gauge.level} aria-valuetext={`${gauge.label}, niveau ${gauge.level} sur ${gauge.max}`}>
+      <span className="cqv-urgency-track" aria-hidden="true">
+        {Array.from({ length: gauge.max }, (_, i) => <span key={i} className={i < gauge.level ? 'is-on' : ''} style={{ height: `${40 + (60 * (i + 1)) / gauge.max}%` }} />)}
+      </span>
+      <span className="cqv-urgency-text"><strong>{gauge.label}</strong><small>{gauge.level} / {gauge.max}</small></span>
+    </div>
+  );
 }
 
 type Loaded = { id: string; url: string; text?: string } | { id: string; error: string };

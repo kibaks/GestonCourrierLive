@@ -86,7 +86,7 @@ export function formatDate(value: unknown, withTime = false): string {
 }
 
 /** Valeur lisible d'un champ du formulaire ; chaîne vide quand le champ n'est pas renseigné. */
-export function formatFieldValue(value: unknown, fieldType?: string): string {
+export function formatFieldValue(value: unknown, fieldType?: string, range?: { max?: number }): string {
   if (value === null || value === undefined || value === '') return '';
   if (Array.isArray(value)) return value.map(v => formatFieldValue(v)).filter(Boolean).join(', ');
   if (value instanceof Date) return formatDate(value, fieldType === 'datetime');
@@ -96,7 +96,7 @@ export function formatFieldValue(value: unknown, fieldType?: string): string {
     const label = record.label ?? record.nom ?? record.name ?? record.value;
     return label === undefined ? '' : formatFieldValue(label);
   }
-  if (fieldType === 'slider' && (typeof value === 'number' || /^\d+$/.test(String(value)))) return `${value} / 5`;
+  if (fieldType === 'slider' && (typeof value === 'number' || /^\d+$/.test(String(value)))) return `${value} / ${range?.max ?? 100}`;
   if (fieldType === 'date' || fieldType === 'datetime' || (typeof value === 'string' && (ISO_DATE.test(value) || FR_DATE.test(value)))) {
     const formatted = formatDate(value, fieldType === 'datetime' || (typeof value === 'string' && value.includes('T')));
     if (formatted) return formatted;
@@ -110,4 +110,44 @@ export const workflowStatusLabels: Record<string, string> = {
 
 export function workflowStatusLabel(status: string): string {
   return workflowStatusLabels[status] || status;
+}
+
+export type UrgencyTone = 'low' | 'medium' | 'high' | 'critical';
+export type UrgencyGauge = { level: number; max: number; label: string; tone: UrgencyTone };
+type GaugeField = { type?: string; name?: string; label?: string; min?: number; max?: number; options?: string[] };
+
+const URGENCY_LABELS = ['Très faible', 'Faible', 'Moyen', 'Élevé', 'Urgent'];
+
+/** Champ d'urgence : type « urgency », ou curseur dont le nom ou le libellé parle d'urgence. */
+export function isUrgencyField(field: GaugeField): boolean {
+  return field.type === 'urgency' || (field.type === 'slider' || field.type === 'number' || !field.type) && /urgenc/i.test(`${field.name || ''} ${field.label || ''}`);
+}
+
+/** Position d'une valeur d'urgence sur sa jauge, ou null si elle n'est pas lisible. */
+export function urgencyGauge(value: unknown, field: GaugeField): UrgencyGauge | null {
+  if (value === null || value === undefined || value === '') return null;
+  let level: number;
+  let max: number;
+  let label: string;
+  const options = field.options?.length ? field.options : field.type === 'urgency' ? URGENCY_LABELS : undefined;
+  const asText = String(value).trim();
+  if (options && options.includes(asText)) {
+    level = options.indexOf(asText) + 1;
+    max = options.length;
+    label = asText;
+  } else {
+    const n = Number(asText);
+    if (!Number.isFinite(n)) return null;
+    const min = field.min ?? 1;
+    max = field.max ?? 5;
+    if (max <= min) return null;
+    // Ramené sur une échelle 1..N (N = nombre de crans, 5 par défaut).
+    const steps = max - min + 1 <= 10 ? max - min + 1 : 5;
+    level = Math.min(steps, Math.max(1, Math.round(((n - min) / (max - min)) * (steps - 1)) + 1));
+    max = steps;
+    label = steps === 5 ? URGENCY_LABELS[level - 1] : `Niveau ${level}`;
+  }
+  const t = max > 1 ? (level - 1) / (max - 1) : 1;
+  const tone: UrgencyTone = t < 0.4 ? 'low' : t < 0.6 ? 'medium' : t < 0.9 ? 'high' : 'critical';
+  return { level, max, label, tone };
 }

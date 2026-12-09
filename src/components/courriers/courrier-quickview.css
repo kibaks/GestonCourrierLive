@@ -62,6 +62,18 @@
 .cqv-steps li.is-rejete .cqv-step-dot{background:#b91c1c;border-color:#b91c1c;color:#fff}
 .cqv-steps li.is-rejete .cqv-step-status{background:#fdecea;color:#a12c20}
 .cqv-steps li.is-en_attente .cqv-step-status{background:#fff4dc;color:#8a5a0b}
+/* Jauge d'urgence : crans croissants, couleur selon le niveau, libellé en texte (jamais la couleur seule). */
+.cqv-urgency{display:flex;align-items:center;gap:12px;margin-top:2px;--cqv-u:#0d9488}
+.cqv-urgency.is-medium{--cqv-u:#d97706}
+.cqv-urgency.is-high{--cqv-u:#ea580c}
+.cqv-urgency.is-critical{--cqv-u:#b91c1c}
+.cqv-urgency-track{display:flex;align-items:flex-end;gap:3px;height:22px}
+.cqv-urgency-track>span{width:9px;border-radius:3px 3px 1px 1px;background:#e2e8f0}
+.cqv-urgency-track>span.is-on{background:var(--cqv-u)}
+.cqv-urgency-text{display:flex;align-items:baseline;gap:7px;min-width:0}
+.cqv-urgency-text strong{font-size:13px;font-weight:650;color:#1f2f47}
+.cqv-urgency-text small{font-size:11px;color:#6b7c95;font-variant-numeric:tabular-nums}
+@media(forced-colors:active){.cqv-urgency-track>span{border:1px solid CanvasText;background:Canvas}.cqv-urgency-track>span.is-on{background:CanvasText}}
 @keyframes cqv-spin{to{transform:rotate(360deg)}}
 @media(max-width:700px){
   .cqv{gap:14px}

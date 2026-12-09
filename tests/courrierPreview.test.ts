@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fileExtension, formatBytes, formatFieldValue, mimeForExtension, orderedFiles, previewKind, stripHtml, workflowStatusLabel } from '../src/utils/courrierPreview.ts';
+import { fileExtension, formatBytes, formatFieldValue, isUrgencyField, mimeForExtension, orderedFiles, previewKind, stripHtml, urgencyGauge, workflowStatusLabel } from '../src/utils/courrierPreview.ts';
 
 test('extension et type d’aperçu', () => {
   assert.equal(fileExtension({ nom: 'Lettre.PDF' }), 'pdf');
@@ -51,5 +51,20 @@ test('contenu encodé, dates sans heure et curseur', () => {
   assert.equal(formatFieldValue('07/12/2026 00:00', 'datetime'), '07 déc. 2026');
   assert.equal(formatFieldValue(new Date(Date.UTC(2026, 11, 7)), 'datetime'), '07 déc. 2026');
   assert.match(formatFieldValue('07/12/2026 14:30', 'datetime'), /07 déc\. 2026.*14:30/);
-  assert.equal(formatFieldValue(3, 'slider'), '3 / 5');
+  assert.equal(formatFieldValue(3, 'slider', { max: 5 }), '3 / 5');
+  assert.equal(formatFieldValue(40, 'slider'), '40 / 100');
+});
+
+test('jauge d’urgence', () => {
+  const slider = { type: 'slider', name: 'urgence', label: 'Niveau d’Urgence' };
+  assert.equal(isUrgencyField(slider), true);
+  assert.equal(isUrgencyField({ type: 'slider', name: 'valeur_curseur', label: 'Avancement' }), false);
+  assert.equal(isUrgencyField({ type: 'urgency', name: 'niveau_urgence' }), true);
+  assert.deepEqual(urgencyGauge(3, slider), { level: 3, max: 5, label: 'Moyen', tone: 'medium' });
+  assert.deepEqual(urgencyGauge('5', slider), { level: 5, max: 5, label: 'Urgent', tone: 'critical' });
+  assert.deepEqual(urgencyGauge(1, slider), { level: 1, max: 5, label: 'Très faible', tone: 'low' });
+  assert.deepEqual(urgencyGauge('Élevé', { type: 'urgency', options: ['Très faible', 'Faible', 'Moyen', 'Élevé', 'Urgent'] }), { level: 4, max: 5, label: 'Élevé', tone: 'high' });
+  assert.deepEqual(urgencyGauge(80, { ...slider, min: 0, max: 100 }), { level: 4, max: 5, label: 'Élevé', tone: 'high' });
+  assert.equal(urgencyGauge('', slider), null);
+  assert.equal(urgencyGauge('n/a', slider), null);
 });
