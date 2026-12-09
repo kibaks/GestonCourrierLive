@@ -1717,7 +1717,6 @@ class LaravelApiService {
         safety += 1;
         continue;
       }
-
       break;
     }
 
