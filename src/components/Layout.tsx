@@ -87,12 +87,18 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const nouveaux = useMemo(() => countNouveauxParMenu(courriersItems), [courriersItems, visitTick]);
   const nouveauxCourriersCount = nouveaux.total;
-  const { user, logout, hasRole, lockSession } = useAuth();
-  // Charger les courriers une fois pour les badges du menu, quelle que soit la page d'arrivée.
+  const { user, logout, hasRole, lockSession, authReady, locked } = useAuth();
+  const courriersError = useSelector((s: RootState) => s.courriers.error);
+  // Charger les courriers pour les badges du menu, quelle que soit la page d'arrivée, une fois la session validée.
+  const badgeRetries = useRef(0);
   useEffect(() => {
-    if (user && courriersItems.length === 0 && !courriersLoading && laravelApiService.isConfigured()) void dispatch(fetchCourriers());
+    if (!user || !authReady || locked || courriersItems.length > 0 || courriersLoading || !laravelApiService.isConfigured()) return;
+    if (courriersError && badgeRetries.current >= 2) return;
+    const delay = courriersError ? 3000 : 0;
+    const timer = window.setTimeout(() => { if (courriersError) badgeRetries.current += 1; void dispatch(fetchCourriers()); }, delay);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [user?.id, authReady, locked, courriersError]);
   const { online, isApiStatus } = useNetworkStatus();
   const syncStatus = useSyncStatus();
   const navigate = useNavigate();
