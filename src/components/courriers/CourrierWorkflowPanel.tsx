@@ -1,4 +1,5 @@
 import CourrierOrientationPanel from './CourrierOrientationPanel';
+import { apiErrorMessage, readJson } from '../../utils/apiError';
 import { executionMilliseconds, durationLabel, taskDate, timestamp } from '../../utils/workflowTiming';
 import React, { useEffect, useRef, useState } from 'react';
 import { getAuthToken, getBaseUrl } from '../../services/laravelApiService';
@@ -9,7 +10,7 @@ type PlanStep={etape:string;assigneNom:string;role:string};
 type Circuit={canConfigureProcedures:boolean;procedureName?:string|null;canAnnotate:boolean;annotationBlockReason:string|null;reference:string;statut:string;canManage:boolean;steps:Step[];entities:Entity[];agents:{id:string;nom:string;entiteId:string}[];plan?:PlanStep[]};
 async function request<T>(path:string,body?:unknown,method='POST',signal?:AbortSignal):Promise<T>{
   const response=await fetch(`${getBaseUrl()}/api/${path}`,{method:body===undefined?'GET':method,signal,headers:{Accept:'application/json','Content-Type':'application/json',Authorization:`Bearer ${getAuthToken()||''}`},body:body===undefined?undefined:JSON.stringify(body)});
-  const json=await response.json();if(!response.ok)throw new Error(json.errors?Object.values(json.errors).flat().join(' '):json.message||'Opération impossible.');return json.data;
+  const json=await readJson(response);if(!response.ok)throw new Error(apiErrorMessage(response.status,json));return json.data as T;
 }
 const labels:Record<string,string>={EN_ATTENTE:'À faire',EN_COURS:'En cours',TERMINE:'Terminée',REJETE:'À corriger',TRAITE:'Traité',ASSIGNE:'Affecté',EN_TRAITEMENT:'En traitement',ARCHIVE:'Archivé'};
 export default function CourrierWorkflowPanel({courrierId,onChanged,onAccessChange}:{courrierId:string;onChanged?:(statut:string)=>void;onAccessChange?:(allowed:boolean,reason:string|null)=>void}){
