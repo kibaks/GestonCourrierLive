@@ -14,7 +14,9 @@ export interface AccessibleDialogProps {
   headerExtra?: React.ReactNode;
   footer?: React.ReactNode;
   children: React.ReactNode;
-  size?: 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg';
+  /** « drawer » : panneau latéral (par défaut) ; « dialog » : fenêtre centrée (confirmations). */
+  variant?: 'drawer' | 'dialog';
   /** Empêche la fermeture (ex. pendant un traitement en cours). */
   closeDisabled?: boolean;
   /** Ferme la fenêtre au clic sur le fond (par défaut : oui). */
@@ -22,7 +24,7 @@ export interface AccessibleDialogProps {
 }
 
 /**
- * Fenêtre modale accessible : role="dialog", aria-modal, titre relié, Échap,
+ * Panneau latéral (drawer) ou fenêtre modale accessible : role="dialog", aria-modal, titre relié, Échap,
  * focus placé à l'ouverture, piégé dans la fenêtre et rendu à la fermeture.
  * Rendue dans <body> pour couvrir toute la page (même z-index que les fenêtres existantes).
  */
@@ -34,7 +36,8 @@ const AccessibleDialog: React.FC<AccessibleDialogProps> = ({
   headerExtra,
   footer,
   children,
-  size = 'lg',
+  size = 'md',
+  variant = 'drawer',
   closeDisabled = false,
   closeOnBackdrop = true,
 }) => {
@@ -92,7 +95,7 @@ const AccessibleDialog: React.FC<AccessibleDialogProps> = ({
 
   return ReactDOM.createPortal(
     <div
-      className="staff-dialog-backdrop"
+      className={`staff-dialog-backdrop staff-dialog-backdrop--${variant}`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && closeOnBackdrop && !closeDisabled) onClose();
       }}
@@ -104,7 +107,7 @@ const AccessibleDialog: React.FC<AccessibleDialogProps> = ({
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
-        className={`staff-dialog staff-dialog--${size}`}
+        className={`staff-dialog staff-dialog--${variant} staff-dialog--${size}`}
       >
         <header className="staff-dialog-header">
           <div className="staff-dialog-heading">

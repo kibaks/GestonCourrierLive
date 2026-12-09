@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId } from 'react';
+import React, { useState, useEffect, useId, useMemo, useRef } from 'react';
 import ExcelJS from 'exceljs';
 import { adminService } from '../../services/adminService';
 import { userService } from '../../services/userService';
@@ -7,16 +7,24 @@ import { entiteOrganisationnelleService } from '../../services/entiteOrganisatio
 import { useAuth } from '../../context/AuthContext';
 import AccessibleDialog from '../../components/ui/AccessibleDialog';
 import ImportEmployesDialog from './ImportEmployesDialog';
-import { organisationProgressService, DOSSIER_STATE_LABELS, PersonProgress, PersonDossiers } from '../../services/organisationProgressService';
+import FiltersDrawer from './employes/FiltersDrawer';
+import CleanupDrawer from './employes/CleanupDrawer';
+import ConfirmDialog, { ConfirmOptions } from './employes/ConfirmDialog';
+import PerformanceReport, { LiveBadge, PersonPerformance, useNow } from './employes/PerformanceReport';
+import { Meter, TrendMeter } from './employes/charts';
+import { useLiveTasks, relativeTime } from './employes/useLiveTasks';
+import { EMPTY_FILTERS, EmployeeFilters, countActiveFilters, filterChips, isTestAccount, matchesFilters } from './employes/filters';
+import { byPerson, formatDelay, trendByPerson } from '../../services/performanceService';
 import './gestion-utilisateurs.css';
 import { Utilisateur, Role, EntiteOrganisationnelle } from '../../types';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import {  
-  faEdit, 
-  faTrash, 
-  faChevronLeft, 
-  faChevronRight, 
-  faSearch,  
+import {
+  faEdit,
+  faTrash,
+  faChevronLeft,
+  faChevronRight,
+  faChevronDown,
+  faSearch,
   faTimes,
   faUser,
   faBriefcase,
@@ -31,12 +39,24 @@ import {
   faToggleOff,
   faInfoCircle,
   faSpinner,
-  faChartLine,
   faTriangleExclamation,
   faFlask,
   faFileImport,
   faTableList,
-  faGrip
+  faGrip,
+  faSliders,
+  faEllipsis,
+  faBroom,
+  faEye,
+  faUserCheck,
+  faUserSlash,
+  faHourglassHalf,
+  faGaugeHigh,
+  faChartLine,
+  faAddressBook,
+  faEnvelope,
+  faSitemap,
+  faCalendarDays,
 } from '@fortawesome/free-solid-svg-icons';
 
 /** Libellés et descriptions des rôles (affichage uniquement : les valeurs envoyées à l'API restent les codes). */
@@ -53,15 +73,19 @@ const ROLE_LABELS = Object.fromEntries(Object.entries(ROLE_META).map(([k, v]) =>
 const ROLE_ORDER: Role[] = [Role.SUPER_ADMIN, Role.DIRECTEUR_GENERAL, Role.SECRETAIRE, Role.DIRECTEUR, Role.CHEF_SERVICE, Role.AGENT];
 type ViewMode = 'list' | 'cards';
 type SortKey = 'nom-asc' | 'nom-desc' | 'recent' | 'role' | 'perf-desc' | 'perf-asc' | 'alertes';
+type Tab = 'annuaire' | 'performance';
+/** Fenêtre de comparaison de la barre d'évolution des cartes (mois en cours + précédents vs même durée avant). */
+const TREND_MONTHS = 3;
 const PREFS_KEY = 'armp.employes.affichage';
-const readPrefs = (): { view: ViewMode; perPage: number; sort: SortKey } => {
-  const fallback = { view: 'list' as ViewMode, perPage: 10, sort: 'nom-asc' as SortKey };
+const readPrefs = (): { view: ViewMode; perPage: number; sort: SortKey; tab: Tab } => {
+  const fallback = { view: 'list' as ViewMode, perPage: 25, sort: 'nom-asc' as SortKey, tab: 'annuaire' as Tab };
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
     return {
       view: raw.view === 'cards' ? 'cards' : 'list',
       perPage: [10, 25, 50, 100].includes(raw.perPage) ? raw.perPage : fallback.perPage,
       sort: ['nom-asc', 'nom-desc', 'recent', 'role', 'perf-desc', 'perf-asc', 'alertes'].includes(raw.sort) ? raw.sort : fallback.sort,
+      tab: raw.tab === 'performance' ? 'performance' : 'annuaire',
     };
   } catch {
     return fallback;
@@ -76,6 +100,52 @@ const formSteps = [
   { id: 2, title: 'Affectation', description: 'Rôle et département', icon: faBriefcase },
   { id: 3, title: 'Confirmation', description: 'Vérification finale', icon: faCheck }
 ];
+
+/** Menu déroulant accessible (bouton + liste d'actions, Échap / clic extérieur pour fermer). */
+interface MenuItem { label: string; icon?: typeof faEdit; onSelect: () => void; danger?: boolean; disabled?: boolean; separatorBefore?: boolean }
+function MenuButton({ label, items, icon = faEllipsis, text, className = 'ui-icon-btn', align = 'end' }: { label: string; items: MenuItem[]; icon?: typeof faEdit; text?: string; className?: string; align?: 'start' | 'end' }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const id = useId();
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); (ref.current?.querySelector('button') as HTMLButtonElement | null)?.focus(); } };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey, true);
+    (ref.current?.querySelector('[role="menuitem"]:not([disabled])') as HTMLElement | null)?.focus();
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey, true); };
+  }, [open]);
+  const move = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const list = Array.from(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? []);
+    const i = list.indexOf(document.activeElement as HTMLElement);
+    list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus();
+  };
+  return (
+    <div className="ui-menu" ref={ref} onClick={(e) => e.stopPropagation()}>
+      <button type="button" className={className} aria-haspopup="menu" aria-expanded={open} aria-controls={id} aria-label={text ? undefined : label} title={text ? undefined : label} onClick={() => setOpen((o) => !o)}>
+        <FontAwesomeIcon icon={icon} aria-hidden="true" />
+        {text && <span>{text}</span>}
+        {text && <FontAwesomeIcon icon={faChevronDown} className="ui-menu-caret" aria-hidden="true" />}
+      </button>
+      {open && (
+        <div id={id} role="menu" aria-label={label} className={`ui-menu-list ui-menu-list--${align}`} onKeyDown={move}>
+          {items.map((it) => (
+            <React.Fragment key={it.label}>
+              {it.separatorBefore && <div className="ui-menu-sep" role="separator" />}
+              <button type="button" role="menuitem" disabled={it.disabled} className={it.danger ? 'is-danger' : undefined} onClick={() => { setOpen(false); it.onSelect(); }}>
+                {it.icon && <FontAwesomeIcon icon={it.icon} aria-hidden="true" />}
+                {it.label}
+              </button>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employeeDirectory = false }) => {
   const { user } = useAuth();
@@ -109,16 +179,21 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
   const [selectedUsers, setSelectedUsers] = useState<Set<string>>(new Set());
   const [showResumeModal, setShowResumeModal] = useState(false);
   const [selectedUserForResume, setSelectedUserForResume] = useState<Utilisateur | null>(null);
+  const [resumeTab, setResumeTab] = useState<'profil' | 'performance'>('profil');
   const [currentPage, setCurrentPage] = useState(1);
   const [prefs] = useState(readPrefs);
   const [itemsPerPage, setItemsPerPage] = useState(prefs.perPage);
   const [viewMode, setViewMode] = useState<ViewMode>(prefs.view);
   const [sortBy, setSortBy] = useState<SortKey>(prefs.sort);
+  const [tab, setTab] = useState<Tab>(employeeDirectory ? prefs.tab : 'annuaire');
   const [showImport, setShowImport] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterRole, setFilterRole] = useState<Role | ''>('');
-  const [filterStatut, setFilterStatut] = useState<'all' | 'actif' | 'inactif'>('all');
-  const [filterDirection, setFilterDirection] = useState('');
+  const [filters, setFilters] = useState<EmployeeFilters>(EMPTY_FILTERS);
+  const [showFilters, setShowFilters] = useState(false);
+  const [showCleanup, setShowCleanup] = useState(false);
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null);
+  const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'error' } | null>(null);
+  const [deleteProgress, setDeleteProgress] = useState<{ done: number; total: number } | null>(null);
   const [exporting, setExporting] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [showGenerateModal, setShowGenerateModal] = useState(false);
@@ -128,33 +203,26 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
   const [bulkNewRole, setBulkNewRole] = useState<Role | ''>('');
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
   const [generateAck, setGenerateAck] = useState(false);
-  // Suivi de la performance (lecture seule, même source que l'organigramme)
-  const [progressByUser, setProgressByUser] = useState<Map<string, PersonProgress>>(new Map());
-  const [progressState, setProgressState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [filterSuivi, setFilterSuivi] = useState<'all' | 'alert' | 'none'>('all');
-  const [personDossiers, setPersonDossiers] = useState<PersonDossiers | null>(null);
-  const [dossiersPage, setDossiersPage] = useState(1);
-  const [dossiersError, setDossiersError] = useState('');
+
+  // Suivi en direct des tâches assignées (source de la performance)
+  const live = useLiveTasks(!!user && laravelApiService.isConfigured());
+  const perfByUser = useMemo(() => byPerson(live.tasks), [live.tasks]);
+  const trendByUser = useMemo(() => trendByPerson(live.tasks, TREND_MONTHS), [live.tasks]);
+  const progressAvailable = live.state === 'ready';
+  const now = useNow();
 
   useEffect(() => {
     loadUsers();
   }, [user]);
 
   useEffect(() => {
-    if (!user || !laravelApiService.isConfigured()) return;
-    const controller = new AbortController();
-    setProgressState('loading');
-    organisationProgressService
-      .getSummary(controller.signal)
-      .then((summary) => {
-        setProgressByUser(new Map((summary?.people || []).map((p) => [p.userId, p])));
-        setProgressState('ready');
-      })
-      .catch((e) => {
-        if ((e as Error).name !== 'AbortError') setProgressState('error');
-      });
-    return () => controller.abort();
-  }, [user]);
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 6000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  const notify = (text: string, tone: 'ok' | 'error' = 'ok') => setNotice({ text, tone });
+  const askConfirm = (options: ConfirmOptions) => setConfirm(options);
 
   const loadUsers = async () => {
     if (!user) return;
@@ -185,7 +253,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
     }
   };
 
-  const handleExportIdentifiants = async () => {
+  const handleExportIdentifiants = async (list: Utilisateur[] = users) => {
     try {
       setExporting(true);
 
@@ -200,35 +268,35 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
         { header: 'Service', key: 'service', width: 25 },
         { header: 'Statut', key: 'statut', width: 15 },
         { header: 'Date de création', key: 'dateCreation', width: 22 },
-        ...(progressState === 'ready'
+        ...(progressAvailable
           ? [
-              { header: 'Dossiers confiés', key: 'suiviConfies', width: 16 },
-              { header: 'Dossiers traités', key: 'suiviTraites', width: 16 },
-              { header: 'En retard', key: 'suiviRetard', width: 12 },
-              { header: 'Bloqués', key: 'suiviBloques', width: 12 },
-              { header: 'Taux de traitement (%)', key: 'suiviTaux', width: 22 }
+              { header: 'Tâches reçues', key: 'suiviRecues', width: 14 },
+              { header: 'Réponses', key: 'suiviReponses', width: 12 },
+              { header: 'Taux de réponse (%)', key: 'suiviTaux', width: 18 },
+              { header: 'Délai médian', key: 'suiviDelai', width: 14 },
+              { header: 'En retard', key: 'suiviRetard', width: 12 }
             ]
           : [])
       ];
 
-      users.forEach((u) => {
+      list.forEach((u) => {
         worksheet.addRow({
           nom: u.nom,
           email: u.email,
-          role: u.role.replace('_', ' '),
+          role: roleLabel(u.role),
           direction: u.direction || '',
           service: u.service || '',
           statut: u.actif ? 'Actif' : 'Inactif',
           dateCreation: u.dateCreation
             ? new Date(u.dateCreation).toLocaleString()
             : '',
-          ...(progressState === 'ready'
+          ...(progressAvailable
             ? {
-                suiviConfies: progressByUser.get(u.id)?.assigned ?? 0,
-                suiviTraites: progressByUser.get(u.id)?.processed ?? 0,
-                suiviRetard: progressByUser.get(u.id)?.late ?? 0,
-                suiviBloques: progressByUser.get(u.id)?.blocked ?? 0,
-                suiviTaux: progressByUser.get(u.id)?.performance ?? ''
+                suiviRecues: perfByUser.get(u.id)?.assigned ?? 0,
+                suiviReponses: perfByUser.get(u.id)?.answered ?? 0,
+                suiviTaux: perfByUser.get(u.id)?.responseRate ?? '',
+                suiviDelai: formatDelay(perfByUser.get(u.id)?.medianResponseHours ?? null),
+                suiviRetard: perfByUser.get(u.id)?.late ?? 0
               }
             : {})
         });
@@ -253,7 +321,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
       URL.revokeObjectURL(url);
     } catch (error) {
       console.error('Erreur lors de l\'export des identifiants utilisateurs :', error);
-      alert('Erreur lors de la génération du fichier des identifiants.');
+      notify('Erreur lors de la génération du fichier des identifiants.', 'error');
     } finally {
       setExporting(false);
     }
@@ -320,20 +388,65 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
     setShowForm(true);
   };
 
-  const handleDelete = async (id: string, nom?: string): Promise<boolean> => {
-    const cible = nom ? `le compte de ${nom}` : 'ce compte';
-    if (window.confirm(`Supprimer définitivement ${cible} ? Cette action est irréversible.`)) {
-      try {
-        await adminService.deleteUser(id);
-        await loadUsers();
-        setSelectedUsers(new Set());
-        return true;
-      } catch (e) {
-        alert((e as Error)?.message || 'Erreur lors de la suppression');
+  /** Suppression d'une liste de comptes (4 en parallèle), sans jamais toucher à son propre compte ni aux super administrateurs. */
+  const deleteAccounts = async (list: Utilisateur[]) => {
+    const targets = list.filter((u) => u.id !== user?.id && u.role !== Role.SUPER_ADMIN);
+    if (targets.length === 0) return;
+    const queue = [...targets];
+    const failed: string[] = [];
+    let processed = 0;
+    setDeleteProgress({ done: 0, total: targets.length });
+    const worker = async () => {
+      while (queue.length) {
+        const u = queue.shift()!;
+        try {
+          if (laravelApiService.isConfigured()) await laravelApiService.deleteUser(u.id);
+          else await adminService.deleteUser(u.id);
+        } catch {
+          failed.push(u.nom);
+        }
+        processed += 1;
+        setDeleteProgress({ done: processed, total: targets.length });
       }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker));
+    } finally {
+      setDeleteProgress(null);
+      setSelectedUsers(new Set());
+      await loadUsers();
     }
-    return false;
+    const ok = targets.length - failed.length;
+    if (failed.length) notify(`${ok} compte${ok > 1 ? 's' : ''} supprimé${ok > 1 ? 's' : ''}, ${failed.length} en échec (${failed.slice(0, 3).join(', ')}${failed.length > 3 ? '…' : ''}).`, 'error');
+    else notify(`${ok} compte${ok > 1 ? 's' : ''} supprimé${ok > 1 ? 's' : ''}.`);
   };
+
+  const requestDelete = (list: Utilisateur[], scope: 'selection' | 'cleanup' | 'all' | 'single' = 'selection', after?: () => void) => {
+    const targets = list.filter((u) => u.id !== user?.id && u.role !== Role.SUPER_ADMIN);
+    const skipped = list.length - targets.length;
+    if (targets.length === 0) {
+      notify('Aucun compte supprimable : votre compte et les super administrateurs sont protégés.', 'error');
+      return;
+    }
+    const many = targets.length > 1;
+    askConfirm({
+      title: scope === 'all' ? `Supprimer tous les ${noun}s ?` : many ? `Supprimer ${targets.length} comptes ?` : `Supprimer le compte de ${targets[0].nom} ?`,
+      message: (
+        <>
+          <p>{many ? <>Les <strong>{targets.length} comptes</strong> seront supprimés définitivement.</> : <>Le compte <strong>{targets[0].email}</strong> sera supprimé définitivement.</>} Cette action est irréversible.</p>
+          {skipped > 0 && <p className="ui-hint">{skipped} compte{skipped > 1 ? 's' : ''} protégé{skipped > 1 ? 's' : ''} (le vôtre ou super administrateur) ignoré{skipped > 1 ? 's' : ''}.</p>}
+        </>
+      ),
+      confirmLabel: many ? `Supprimer ${targets.length} comptes` : 'Supprimer',
+      requireText: scope === 'all' ? 'TOUT SUPPRIMER' : targets.length >= 5 ? 'SUPPRIMER' : undefined,
+      onConfirm: async () => {
+        await deleteAccounts(targets);
+        after?.();
+      },
+    });
+  };
+
+  const handleDelete = (target: Utilisateur, after?: () => void) => requestDelete([target], 'single', after);
 
   const handleToggleActive = async (id: string, currentStatus: boolean) => {
     const userToUpdate = users.find(u => u.id === id);
@@ -342,17 +455,18 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
         await adminService.updateUser(id, { ...userToUpdate, actif: !currentStatus });
         await loadUsers();
       } catch (e) {
-        alert((e as Error)?.message || 'Erreur lors de la mise à jour');
+        notify((e as Error)?.message || 'Erreur lors de la mise à jour', 'error');
       }
     }
   };
 
+  /** Case « tout » de l'en-tête : coche ou décoche la page courante, sans toucher aux autres pages. */
   const handleSelectAll = () => {
-    if (selectedUsers.size === paginatedUsers.length) {
-      setSelectedUsers(new Set());
-    } else {
-      setSelectedUsers(new Set(paginatedUsers.map(u => u.id)));
-    }
+    const ids = paginatedUsers.map((u) => u.id);
+    const allOnPage = ids.length > 0 && ids.every((id) => selectedUsers.has(id));
+    const next = new Set(selectedUsers);
+    ids.forEach((id) => (allOnPage ? next.delete(id) : next.add(id)));
+    setSelectedUsers(next);
   };
 
   const handleSelectUser = (userId: string) => {
@@ -382,9 +496,9 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
       setShowBulkRoleModal(false);
       setBulkNewRole('');
       await loadUsers();
-      alert(`${done} utilisateur(s) mis à jour avec le rôle ${bulkNewRole.replace('_', ' ')}.`);
+      notify(`${done} compte${done > 1 ? 's' : ''} passé${done > 1 ? 's' : ''} au rôle ${roleLabel(bulkNewRole)}.`);
     } catch (e) {
-      alert((e as Error)?.message || 'Erreur lors de la mise à jour des rôles.');
+      notify((e as Error)?.message || 'Erreur lors de la mise à jour des rôles.', 'error');
     } finally {
       setBulkActionLoading(false);
     }
@@ -394,10 +508,19 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
     if (selectedUsers.size === 0) return;
     const toUpdate = selectedUsersList.filter(u => u.actif !== actif && u.role !== Role.SUPER_ADMIN && u.id !== user?.id);
     if (toUpdate.length === 0) {
-      alert(actif ? 'Aucun utilisateur inactif dans la sélection.' : 'Aucun utilisateur actif à désactiver (ou sélection protégée).');
+      notify(actif ? 'Aucun compte inactif dans la sélection.' : 'Aucun compte actif à désactiver (ou sélection protégée).', 'error');
       return;
     }
-    if (!window.confirm(`${actif ? 'Activer' : 'Désactiver'} ${toUpdate.length} utilisateur(s) ?`)) return;
+    askConfirm({
+      title: `${actif ? 'Activer' : 'Désactiver'} ${toUpdate.length} compte${toUpdate.length > 1 ? 's' : ''} ?`,
+      message: <p>{actif ? 'Ces personnes pourront de nouveau se connecter.' : 'Ces personnes ne pourront plus se connecter. Leurs tâches et leur historique sont conservés.'}</p>,
+      confirmLabel: actif ? 'Activer' : 'Désactiver',
+      tone: actif ? 'primary' : 'danger',
+      onConfirm: () => runBulkSetActif(toUpdate, actif),
+    });
+  };
+
+  const runBulkSetActif = async (toUpdate: Utilisateur[], actif: boolean) => {
     setBulkActionLoading(true);
     try {
       let done = 0;
@@ -409,9 +532,9 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
       }
       setSelectedUsers(new Set());
       await loadUsers();
-      alert(`${done} utilisateur(s) ${actif ? 'activé(s)' : 'désactivé(s)'}.`);
+      notify(`${done} compte${done > 1 ? 's' : ''} ${actif ? 'activé' : 'désactivé'}${done > 1 ? 's' : ''}.`);
     } catch (e) {
-      alert((e as Error)?.message || 'Erreur.');
+      notify((e as Error)?.message || 'Erreur.', 'error');
     } finally {
       setBulkActionLoading(false);
     }
@@ -441,47 +564,31 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
     }
   };
 
-  // Filtrage et recherche
-  const filteredUsers = users.filter(user => {
-    const matchesSearch = searchTerm === '' || 
-      user.nom.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (user.direction && user.direction.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (user.service && user.service.toLowerCase().includes(searchTerm.toLowerCase()));
+  // Filtrage (recherche + filtres du drawer, partagés avec le rapport de performances)
+  const filteredUsers = users.filter((u) => matchesFilters(u, filters, perfByUser, searchTerm));
+  const countFor = (f: EmployeeFilters) => users.filter((u) => matchesFilters(u, f, perfByUser, searchTerm)).length;
 
-    const matchesRole = filterRole === '' || user.role === filterRole;
-    const matchesStatut = filterStatut === 'all' || 
-      (filterStatut === 'actif' && user.actif) ||
-      (filterStatut === 'inactif' && !user.actif);
-    const matchesDirection = filterDirection === '' || user.direction === filterDirection;
-    const suivi = progressByUser.get(user.id);
-    const matchesSuivi = filterSuivi === 'all' ||
-      (filterSuivi === 'alert' && !!suivi && (suivi.late > 0 || suivi.blocked > 0)) ||
-      (filterSuivi === 'none' && (!suivi || suivi.assigned === 0));
-
-    return matchesSearch && matchesRole && matchesStatut && matchesDirection && matchesSuivi;
-  });
-
-  // Pagination
+  // Tri
   const collator = new Intl.Collator('fr', { sensitivity: 'base' });
-  const perf = (id: string) => progressByUser.get(id)?.performance ?? -1;
-  const alerts = (id: string) => { const p = progressByUser.get(id); return p ? p.late + p.blocked : 0; };
+  const rate = (id: string) => perfByUser.get(id)?.responseRate ?? -1;
+  const alerts = (id: string) => { const p = perfByUser.get(id); return p ? p.late + p.rejected : 0; };
   filteredUsers.sort((a, b) => {
     switch (sortBy) {
       case 'nom-desc': return collator.compare(b.nom, a.nom);
       case 'recent': return new Date(b.dateCreation || 0).getTime() - new Date(a.dateCreation || 0).getTime();
       case 'role': return ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || collator.compare(a.nom, b.nom);
-      case 'perf-desc': return perf(b.id) - perf(a.id) || collator.compare(a.nom, b.nom);
-      case 'perf-asc': return (perf(a.id) < 0 ? 101 : perf(a.id)) - (perf(b.id) < 0 ? 101 : perf(b.id)) || collator.compare(a.nom, b.nom);
+      case 'perf-desc': return rate(b.id) - rate(a.id) || collator.compare(a.nom, b.nom);
+      case 'perf-asc': return (rate(a.id) < 0 ? 101 : rate(a.id)) - (rate(b.id) < 0 ? 101 : rate(b.id)) || collator.compare(a.nom, b.nom);
       case 'alertes': return alerts(b.id) - alerts(a.id) || collator.compare(a.nom, b.nom);
       default: return collator.compare(a.nom, b.nom);
     }
   });
 
   useEffect(() => {
-    try { localStorage.setItem(PREFS_KEY, JSON.stringify({ view: viewMode, perPage: itemsPerPage, sort: sortBy })); } catch { /* stockage indisponible */ }
-  }, [viewMode, itemsPerPage, sortBy]);
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify({ view: viewMode, perPage: itemsPerPage, sort: sortBy, tab })); } catch { /* stockage indisponible */ }
+  }, [viewMode, itemsPerPage, sortBy, tab]);
 
+  // Pagination
   const totalPages = Math.ceil(filteredUsers.length / itemsPerPage);
   const startIndex = (currentPage - 1) * itemsPerPage;
   const endIndex = startIndex + itemsPerPage;
@@ -493,13 +600,22 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, filterRole, filterStatut, filterDirection, filterSuivi, sortBy, itemsPerPage]);
+  }, [searchTerm, filters, sortBy, itemsPerPage]);
 
   const uniqueDirections = Array.from(new Set(users.map(u => u.direction).filter(Boolean))) as string[];
+  const uniqueServices = (Array.from(new Set(users.map(u => u.service).filter(Boolean))) as string[]).sort((a, b) => collator.compare(a, b));
+  uniqueDirections.sort((a, b) => collator.compare(a, b));
 
   // Stats rapides
   const activeUsers = users.filter(u => u.actif).length;
   const inactiveUsers = users.filter(u => !u.actif).length;
+  const usersWithPending = users.filter((u) => (perfByUser.get(u.id)?.pending ?? 0) > 0).length;
+  const teamRate = (() => {
+    const own = users.map((u) => perfByUser.get(u.id)).filter(Boolean);
+    const assigned = own.reduce((n, p) => n + (p?.assigned ?? 0), 0);
+    const answered = own.reduce((n, p) => n + (p?.answered ?? 0), 0);
+    return assigned ? Math.round((answered / assigned) * 100) : null;
+  })();
 
   /** Un seul Directeur général autorisé : on masque le rôle DG en création si un DG existe, et en édition sauf pour l'utilisateur DG actuel. */
   const existingDG = users.find(u => u.role === Role.DIRECTEUR_GENERAL);
@@ -510,13 +626,29 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
   const Noun = employeeDirectory ? 'Employé' : 'Utilisateur';
   const plural = (n: number, word: string) => `${word}${n > 1 ? 's' : ''}`;
   const emailInvalid = !!formData.email && !formData.email.includes('@');
-  const progressAvailable = progressState === 'ready';
   const pageIds = paginatedUsers.map((u) => u.id);
   const selectedOnPage = pageIds.filter((id) => selectedUsers.has(id)).length;
-  const hasActiveFilters = !!(searchTerm || filterRole || filterStatut !== 'all' || filterDirection || filterSuivi !== 'all');
+  const allFilteredSelected = filteredUsers.length > 0 && filteredUsers.every((u) => selectedUsers.has(u.id));
+  const activeFilterCount = countActiveFilters(filters);
+  const chips = filterChips(filters, roleLabel);
+  const hasActiveFilters = !!searchTerm || activeFilterCount > 0;
+  const canDeleteAll = user?.role === Role.SUPER_ADMIN;
 
-  const openResume = (u: Utilisateur) => {
+  const selectWhere = (pred: (u: Utilisateur) => boolean) => setSelectedUsers(new Set(filteredUsers.filter(pred).map((u) => u.id)));
+  const selectionItems: MenuItem[] = [
+    { label: `Cette page (${paginatedUsers.length})`, icon: faCheck, onSelect: () => setSelectedUsers(new Set([...selectedUsers, ...pageIds])) },
+    { label: `Tous les résultats (${filteredUsers.length})`, icon: faUsers, onSelect: () => selectWhere(() => true) },
+    { label: 'Les comptes actifs', icon: faUserCheck, onSelect: () => selectWhere((u) => u.actif) },
+    { label: 'Les comptes inactifs', icon: faUserSlash, onSelect: () => selectWhere((u) => !u.actif) },
+    { label: 'Les comptes de test', icon: faFlask, onSelect: () => selectWhere(isTestAccount) },
+    ...(progressAvailable ? [{ label: 'Avec des tâches en retard', icon: faHourglassHalf, onSelect: () => selectWhere((u) => (perfByUser.get(u.id)?.late ?? 0) > 0) }] : []),
+    { label: 'Inverser sur cette page', icon: faArrowRight, onSelect: () => { const n = new Set(selectedUsers); pageIds.forEach((id) => (n.has(id) ? n.delete(id) : n.add(id))); setSelectedUsers(n); }, separatorBefore: true },
+    { label: 'Tout désélectionner', icon: faTimes, onSelect: () => setSelectedUsers(new Set()), disabled: selectedUsers.size === 0 },
+  ];
+
+  const openResume = (u: Utilisateur, tabName: 'profil' | 'performance' = 'profil') => {
     setSelectedUserForResume(u);
+    setResumeTab(tabName);
     setShowResumeModal(true);
   };
   const closeResume = () => {
@@ -532,92 +664,82 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
     setShowBulkRoleModal(false);
     setBulkNewRole('');
   };
-
-  // Dossiers de la personne ouverte dans la fiche (suivi de la performance)
-  const resumeUserId = showResumeModal ? selectedUserForResume?.id : undefined;
-  useEffect(() => {
-    setDossiersPage(1);
-  }, [resumeUserId]);
-  useEffect(() => {
-    if (!resumeUserId || !laravelApiService.isConfigured()) {
-      setPersonDossiers(null);
-      return;
-    }
-    const controller = new AbortController();
-    setPersonDossiers(null);
-    setDossiersError('');
-    organisationProgressService
-      .getPersonDossiers(resumeUserId, dossiersPage, controller.signal)
-      .then(setPersonDossiers)
-      .catch((e) => {
-        if ((e as Error).name !== 'AbortError') setDossiersError((e as Error).message);
-      });
-    return () => controller.abort();
-  }, [resumeUserId, dossiersPage]);
+  const startCreate = () => {
+    resetForm();
+    setShowForm(true);
+  };
 
   const formatDate = (value?: string | Date) => {
     if (!value) return '—';
     const d = new Date(value);
-    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
   };
 
+  const avatar = (u: Utilisateur, size: 'sm' | 'md' | 'lg' = 'md') => (
+    <span className={`ui-avatar ui-avatar--${size} ${u.actif ? '' : 'is-inactive'}`} data-role={u.role} aria-hidden="true">
+      {u.photoUrl ? <img src={u.photoUrl} alt="" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} /> : null}
+      <span>{initials(u.nom)}</span>
+    </span>
+  );
+
   const renderRoleBadge = (role: Role) => (
-    <span className="staff-role" data-role={role}>{roleLabel(role)}</span>
+    <span className="ui-role" data-role={role}>{roleLabel(role)}</span>
   );
 
   const renderStatus = (actif: boolean) => (
-    <span className={`staff-status ${actif ? 'is-active' : ''}`}>
-      <span className={`staff-dot ${actif ? 'staff-dot--active' : ''}`} aria-hidden="true" />
+    <span className={`ui-status ${actif ? 'is-active' : ''}`}>
+      <span className="ui-status-dot" aria-hidden="true" />
       {actif ? 'Actif' : 'Inactif'}
     </span>
   );
 
   const renderSuivi = (userId: string) => {
     if (!progressAvailable) {
-      return <span className="staff-empty-value">{progressState === 'loading' ? 'Chargement…' : '—'}</span>;
+      return <span className="ui-muted">{live.state === 'loading' ? 'Chargement…' : '—'}</span>;
     }
-    const p = progressByUser.get(userId);
-    if (!p || p.assigned === 0) return <span className="staff-empty-value">Aucun dossier confié</span>;
+    const p = perfByUser.get(userId);
+    if (!p || p.assigned === 0) return <span className="ui-muted">Aucune tâche</span>;
     return (
-      <div className="staff-suivi">
-        <div className="staff-suivi-head">
-          <strong>{p.performance != null ? `${p.performance} %` : '—'}</strong>
-          <span>{p.processed}/{p.assigned} traités</span>
+      <div className="emp-suivi">
+        <Meter value={p.responseRate} label="Taux de réponse" />
+        <div className="emp-suivi-meta">
+          <span>{p.answered}/{p.assigned} répondues</span>
+          {p.late > 0 && <span className="ui-badge ui-badge--warn">{p.late} en retard</span>}
+          {p.late === 0 && p.pending > 0 && <span className="ui-badge">{p.pending} en attente</span>}
         </div>
-        <progress value={p.performance || 0} max={100} aria-label={`Taux de traitement : ${p.performance ?? 0} %`} />
-        {(p.late > 0 || p.blocked > 0) && (
-          <div className="staff-meta">
-            {p.late > 0 && <span className="staff-alert staff-alert--late">{p.late} en retard</span>}
-            {p.blocked > 0 && <span className="staff-alert staff-alert--blocked">{p.blocked} {plural(p.blocked, 'bloqué')}</span>}
-          </div>
-        )}
       </div>
     );
   };
+
+  const rowMenu = (u: Utilisateur): MenuItem[] => [
+    { label: 'Voir la fiche', icon: faEye, onSelect: () => openResume(u) },
+    ...(progressAvailable ? [{ label: 'Voir la performance', icon: faChartLine, onSelect: () => openResume(u, 'performance') }] : []),
+    { label: 'Modifier', icon: faEdit, onSelect: () => handleEdit(u) },
+    { label: u.actif ? 'Désactiver' : 'Activer', icon: u.actif ? faToggleOff : faToggleOn, onSelect: () => handleToggleActive(u.id, u.actif), disabled: u.id === user?.id },
+    { label: 'Supprimer', icon: faTrash, danger: true, onSelect: () => handleDelete(u), disabled: u.id === user?.id, separatorBefore: true },
+  ];
 
   const stepFooter = (
     <>
       <button
         type="button"
         onClick={currentStep === 1 ? resetForm : prevStep}
-        className="workspace-button secondary"
+        className="ui-btn ui-btn--secondary"
       >
-        <FontAwesomeIcon icon={faChevronLeft} aria-hidden="true" />
+        {currentStep > 1 && <FontAwesomeIcon icon={faChevronLeft} aria-hidden="true" />}
         {currentStep === 1 ? 'Annuler' : 'Précédent'}
       </button>
-      <div className="workspace-actions">
-        {currentStep < formSteps.length ? (
-          <button type="button" onClick={nextStep} disabled={!canGoToNextStep()} className="workspace-button">
-            Suivant
-            <FontAwesomeIcon icon={faArrowRight} aria-hidden="true" />
-          </button>
-        ) : (
-          <button type="button" onClick={handleSubmit} className="workspace-button staff-btn-success">
-            <FontAwesomeIcon icon={faCheck} aria-hidden="true" />
-            {editingUser ? 'Enregistrer' : 'Créer'}
-          </button>
-        )}
-      </div>
+      {currentStep < formSteps.length ? (
+        <button type="button" onClick={nextStep} disabled={!canGoToNextStep()} className="ui-btn ui-btn--primary">
+          Continuer
+          <FontAwesomeIcon icon={faArrowRight} aria-hidden="true" />
+        </button>
+      ) : (
+        <button type="button" onClick={handleSubmit} className="ui-btn ui-btn--primary">
+          <FontAwesomeIcon icon={faCheck} aria-hidden="true" />
+          {editingUser ? 'Enregistrer les modifications' : `Créer le compte`}
+        </button>
+      )}
     </>
   );
 
@@ -933,470 +1055,444 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
     }
   };
 
-  const resumeProgress = selectedUserForResume ? progressByUser.get(selectedUserForResume.id) : undefined;
+  const resumeUser = selectedUserForResume ? users.find((u) => u.id === selectedUserForResume.id) ?? selectedUserForResume : null;
+  const resumePerf = resumeUser ? perfByUser.get(resumeUser.id) : undefined;
+  const pageAllChecked = pageIds.length > 0 && selectedOnPage === pageIds.length;
+
+  const kpi = (icon: typeof faUsers, label: string, value: React.ReactNode, hint: React.ReactNode, onClick?: () => void, active?: boolean) => {
+    const content = (
+      <>
+        <span className="emp-kpi-icon" aria-hidden="true"><FontAwesomeIcon icon={icon} /></span>
+        <span className="emp-kpi-text">
+          <span className="emp-kpi-label">{label}</span>
+          <strong className="emp-kpi-value">{value}</strong>
+          <span className="emp-kpi-hint">{hint}</span>
+        </span>
+      </>
+    );
+    return onClick
+      ? <button type="button" className={`emp-kpi ${active ? 'is-active' : ''}`} onClick={onClick} aria-pressed={active}>{content}</button>
+      : <div className="emp-kpi">{content}</div>;
+  };
 
   return (
-    <div className="workspace-page staff-page">
-      {/* En-tête — langage « workspace » */}
-      <header className="workspace-heading">
-        <div>
-          <p className="workspace-eyebrow">Administration</p>
+    <div className="emp-page">
+      {/* En-tête */}
+      <header className="emp-header">
+        <div className="emp-title">
+          <p className="emp-eyebrow"><FontAwesomeIcon icon={faAddressBook} aria-hidden="true" /> Administration</p>
           <h1>{employeeDirectory ? 'Employés de l’ARMP' : 'Gestion des utilisateurs'}</h1>
-          <p className="workspace-description">
+          <p>
             {employeeDirectory
-              ? 'Annuaire des agents : comptes, rôles, place dans l’organigramme et suivi du traitement des dossiers.'
+              ? 'Annuaire, comptes et suivi en temps réel du traitement des tâches assignées.'
               : 'Comptes, rôles et accès — vue centralisée.'}
           </p>
         </div>
-        <dl className="staff-stats" aria-label="Synthèse des comptes">
-          <div className="staff-stat">
-            <dt>{plural(activeUsers, 'actif')}</dt>
-            <dd><span className="staff-dot staff-dot--active" aria-hidden="true" /> {activeUsers}</dd>
-          </div>
-          <div className="staff-stat">
-            <dt>{plural(inactiveUsers, 'inactif')}</dt>
-            <dd><span className="staff-dot" aria-hidden="true" /> {inactiveUsers}</dd>
-          </div>
-          {progressAvailable && (
-            <div className="staff-stat">
-              <dt>avec retard ou blocage</dt>
-              <dd>{users.filter((u) => { const p = progressByUser.get(u.id); return !!p && (p.late > 0 || p.blocked > 0); }).length}</dd>
-            </div>
-          )}
-        </dl>
-      </header>
-
-      {/* Actions principales */}
-      <div className="staff-toolbar">
-        <div className="workspace-actions">
-          <button
-            type="button"
-            onClick={() => {
-              resetForm();
-              setShowForm(true);
-            }}
-            className="workspace-button"
-          >
+        <div className="emp-header-actions">
+          <MenuButton
+            label="Plus d’actions"
+            className="ui-btn ui-btn--secondary"
+            text="Plus"
+            items={[
+              { label: 'Importer (Excel, CSV)', icon: faFileImport, onSelect: () => setShowImport(true) },
+              { label: exporting ? 'Export en cours…' : 'Exporter tous les comptes', icon: faFileExport, onSelect: () => handleExportIdentifiants(), disabled: users.length === 0 || exporting },
+              { label: 'Exporter les résultats filtrés', icon: faFileExport, onSelect: () => handleExportIdentifiants(filteredUsers), disabled: filteredUsers.length === 0 || exporting },
+              { label: 'Nettoyage des comptes…', icon: faBroom, onSelect: () => setShowCleanup(true), separatorBefore: true },
+              { label: 'Générer des comptes de test…', icon: faFlask, onSelect: () => setShowGenerateModal(true) },
+            ]}
+          />
+          <button type="button" onClick={() => setShowImport(true)} className="ui-btn ui-btn--secondary emp-hide-sm">
+            <FontAwesomeIcon icon={faFileImport} aria-hidden="true" /> Importer
+          </button>
+          <button type="button" onClick={startCreate} className="ui-btn ui-btn--primary">
             <FontAwesomeIcon icon={faUserPlus} aria-hidden="true" />
             {employeeDirectory ? 'Ajouter un employé' : 'Nouvel utilisateur'}
           </button>
-          <button type="button" onClick={() => setShowImport(true)} className="workspace-button secondary">
-            <FontAwesomeIcon icon={faFileImport} aria-hidden="true" />
-            Importer
-          </button>
-          <button
-            type="button"
-            onClick={handleExportIdentifiants}
-            disabled={users.length === 0 || exporting}
-            className="workspace-button secondary"
-          >
-            <FontAwesomeIcon icon={exporting ? faSpinner : faFileExport} spin={exporting} aria-hidden="true" />
-            {exporting ? 'Export…' : 'Exporter (Excel)'}
-          </button>
         </div>
-        <button type="button" onClick={() => setShowGenerateModal(true)} className="staff-quiet-button">
-          <FontAwesomeIcon icon={faFlask} aria-hidden="true" />
-          Générer des comptes de test
-        </button>
-      </div>
+      </header>
 
-      <section className="workspace-surface" aria-label={employeeDirectory ? 'Liste des employés' : 'Liste des utilisateurs'}>
-        {/* Recherche et filtres */}
-        <div className="staff-filters" role="search">
-          <div className="staff-field">
-            <label className="staff-label" htmlFor={`${uid}-q`}>Rechercher</label>
-            <div className="staff-search">
+      {employeeDirectory && (
+        <div className="emp-tabs" role="tablist" aria-label="Vues du module">
+          <button type="button" role="tab" id={`${uid}-tab-a`} aria-controls={`${uid}-panel-a`} aria-selected={tab === 'annuaire'} onClick={() => setTab('annuaire')}>
+            <FontAwesomeIcon icon={faUsers} aria-hidden="true" /> Annuaire <span className="ui-count ui-count--muted">{users.length}</span>
+          </button>
+          <button type="button" role="tab" id={`${uid}-tab-p`} aria-controls={`${uid}-panel-p`} aria-selected={tab === 'performance'} onClick={() => setTab('performance')}>
+            <FontAwesomeIcon icon={faChartLine} aria-hidden="true" /> <span>Rapport<span className="emp-hide-sm"> de performances</span></span>
+            {progressAvailable && usersWithPending > 0 && <span className="ui-count">{usersWithPending}</span>}
+          </button>
+          <div className="emp-tabs-end">{laravelApiService.isConfigured() && tab !== 'performance' && <LiveBadge live={live} now={now} />}</div>
+        </div>
+      )}
+
+      {tab === 'performance' && employeeDirectory ? (
+        <div role="tabpanel" id={`${uid}-panel-p`} aria-labelledby={`${uid}-tab-p`}>
+          {chips.length > 0 && (
+            <div className="emp-chips" aria-label="Filtres actifs">
+              {chips.map((c) => (
+                <button key={c.key} type="button" className="ui-chip" onClick={() => setFilters(c.clear(filters))} aria-label={`Retirer le filtre ${c.label}`}>
+                  {c.label} <FontAwesomeIcon icon={faTimes} aria-hidden="true" />
+                </button>
+              ))}
+              <button type="button" className="ui-link" onClick={() => setFilters(EMPTY_FILTERS)}>Tout effacer</button>
+            </div>
+          )}
+          <PerformanceReport
+            users={filteredUsers}
+            live={live}
+            roleLabel={roleLabel}
+            onOpenUser={(u) => openResume(u, 'performance')}
+            onOpenFilters={() => setShowFilters(true)}
+            activeFilters={activeFilterCount}
+            avatar={avatar}
+          />
+        </div>
+      ) : (
+      <div role={employeeDirectory ? 'tabpanel' : undefined} id={`${uid}-panel-a`} aria-labelledby={employeeDirectory ? `${uid}-tab-a` : undefined} className="emp-directory">
+        {/* Chiffres clés (cliquables = raccourcis de filtre) */}
+        <section className="emp-kpis" aria-label="Synthèse des comptes">
+          {kpi(faUsers, 'Comptes', users.length, `${plural(users.length, noun)} au total`)}
+          {kpi(faUserCheck, 'Actifs', activeUsers, users.length ? `${Math.round((activeUsers / users.length) * 100)} % des comptes` : '—', () => setFilters({ ...filters, statut: filters.statut === 'actif' ? 'all' : 'actif' }), filters.statut === 'actif')}
+          {kpi(faUserSlash, 'Inactifs', inactiveUsers, 'Ne peuvent pas se connecter', () => setFilters({ ...filters, statut: filters.statut === 'inactif' ? 'all' : 'inactif' }), filters.statut === 'inactif')}
+          {kpi(faHourglassHalf, 'Tâches en attente', progressAvailable ? usersWithPending : '—', progressAvailable ? `${plural(usersWithPending, noun)} concerné${usersWithPending > 1 ? 's' : ''}` : 'Suivi en chargement', progressAvailable ? () => setFilters({ ...filters, suivi: filters.suivi === 'attente' ? 'all' : 'attente' }) : undefined, filters.suivi === 'attente')}
+          {kpi(faGaugeHigh, 'Taux de réponse', teamRate == null ? '—' : `${teamRate} %`, 'Toutes tâches confondues', employeeDirectory ? () => setTab('performance') : undefined)}
+        </section>
+
+        <section className="emp-surface" aria-label={employeeDirectory ? 'Liste des employés' : 'Liste des utilisateurs'}>
+          {/* Barre d'outils */}
+          <div className="emp-toolbar" role="search">
+            <div className="ui-search">
               <FontAwesomeIcon icon={faSearch} aria-hidden="true" />
+              <label htmlFor={`${uid}-q`} className="sr-only">Rechercher</label>
               <input
                 id={`${uid}-q`}
                 type="search"
-                placeholder="Nom, e-mail, direction, service…"
+                placeholder="Rechercher un nom, un e-mail, une direction…"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="staff-input"
+                className="ui-input"
               />
               {searchTerm && (
-                <button type="button" onClick={() => setSearchTerm('')} className="staff-search-clear" aria-label="Effacer la recherche">
+                <button type="button" onClick={() => setSearchTerm('')} className="ui-search-clear" aria-label="Effacer la recherche">
                   <FontAwesomeIcon icon={faTimes} aria-hidden="true" />
                 </button>
               )}
             </div>
-          </div>
-          <div className="staff-field">
-            <label className="staff-label" htmlFor={`${uid}-frole`}>Rôle</label>
-            <select id={`${uid}-frole`} value={filterRole} onChange={(e) => setFilterRole(e.target.value as Role | '')} className="staff-select">
-              <option value="">Tous les rôles</option>
-              {Object.values(Role).map(role => (
-                <option key={role} value={role}>{roleLabel(role)}</option>
-              ))}
-            </select>
-          </div>
-          <div className="staff-field">
-            <label className="staff-label" htmlFor={`${uid}-fstat`}>Statut</label>
-            <select id={`${uid}-fstat`} value={filterStatut} onChange={(e) => setFilterStatut(e.target.value as 'all' | 'actif' | 'inactif')} className="staff-select">
-              <option value="all">Tous les statuts</option>
-              <option value="actif">Actifs</option>
-              <option value="inactif">Inactifs</option>
-            </select>
-          </div>
-          <div className="staff-field">
-            <label className="staff-label" htmlFor={`${uid}-fdir`}>Direction</label>
-            <select id={`${uid}-fdir`} value={filterDirection} onChange={(e) => setFilterDirection(e.target.value)} className="staff-select">
-              <option value="">Toutes les directions</option>
-              {uniqueDirections.map(dir => (
-                <option key={dir} value={dir}>{dir}</option>
-              ))}
-            </select>
-          </div>
-          <div className="staff-field">
-            <label className="staff-label" htmlFor={`${uid}-fsuivi`}>Suivi des dossiers</label>
-            <select
-              id={`${uid}-fsuivi`}
-              value={filterSuivi}
-              onChange={(e) => setFilterSuivi(e.target.value as 'all' | 'alert' | 'none')}
-              className="staff-select"
-              disabled={!progressAvailable}
-            >
-              <option value="all">Tous</option>
-              <option value="alert">Avec retard ou blocage</option>
-              <option value="none">Aucun dossier confié</option>
-            </select>
-          </div>
-        </div>
-        <div className="staff-results">
-          <div className="staff-results-count">
-          <p aria-live="polite">
-            <strong>{filteredUsers.length}</strong> {plural(filteredUsers.length, noun)} {plural(filteredUsers.length, 'trouvé')}
-            {progressState === 'error' && <span> · suivi des dossiers indisponible</span>}
-          </p>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchTerm('');
-                setFilterRole('');
-                setFilterStatut('all');
-                setFilterDirection('');
-                setFilterSuivi('all');
-              }}
-              className="staff-link-button"
-            >
-              <FontAwesomeIcon icon={faTimes} aria-hidden="true" />
-              Réinitialiser les filtres
+            <button type="button" className={`ui-btn ui-btn--secondary ${activeFilterCount ? 'is-active' : ''}`} onClick={() => setShowFilters(true)} aria-haspopup="dialog">
+              <FontAwesomeIcon icon={faSliders} aria-hidden="true" /> Filtres
+              {activeFilterCount > 0 && <span className="ui-count">{activeFilterCount}</span>}
             </button>
-          )}
-          </div>
-          <div className="staff-view-controls">
-            <label className="staff-inline-field">
-              <span>Trier par</span>
-              <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortKey)} className="staff-select staff-select--compact">
-                <option value="nom-asc">Nom (A → Z)</option>
-                <option value="nom-desc">Nom (Z → A)</option>
-                <option value="recent">Plus récents</option>
-                <option value="role">Rôle (hiérarchie)</option>
-                {progressAvailable && <option value="perf-desc">Taux de traitement (meilleur)</option>}
-                {progressAvailable && <option value="perf-asc">Taux de traitement (à suivre)</option>}
-                {progressAvailable && <option value="alertes">Retards et blocages</option>}
-              </select>
-            </label>
-            <label className="staff-inline-field">
-              <span>Par page</span>
-              <select value={itemsPerPage} onChange={(e) => setItemsPerPage(Number(e.target.value))} className="staff-select staff-select--compact">
-                {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
-              </select>
-            </label>
-            <div className="staff-segmented" role="group" aria-label="Mode d’affichage">
-              <button type="button" aria-pressed={viewMode === 'list'} onClick={() => setViewMode('list')} title="Affichage en liste">
-                <FontAwesomeIcon icon={faTableList} aria-hidden="true" />
-                <span>Liste</span>
-              </button>
-              <button type="button" aria-pressed={viewMode === 'cards'} onClick={() => setViewMode('cards')} title="Affichage en cartes">
-                <FontAwesomeIcon icon={faGrip} aria-hidden="true" />
-                <span>Cartes</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Actions groupées */}
-        {selectedUsers.size > 0 && (
-          <div className="staff-bulkbar" role="region" aria-label="Actions sur la sélection">
-            <p aria-live="polite">
-              {selectedUsers.size} {plural(selectedUsers.size, noun)} {plural(selectedUsers.size, 'sélectionné')}
-            </p>
-            <div className="workspace-actions">
-              <button type="button" onClick={() => { setBulkNewRole(''); setShowBulkRoleModal(true); }} disabled={bulkActionLoading} className="workspace-button">
-                <FontAwesomeIcon icon={faShieldAlt} aria-hidden="true" />
-                Changer le rôle
-              </button>
-              <button type="button" onClick={() => handleBulkSetActif(true)} disabled={bulkActionLoading} className="workspace-button secondary">
-                <FontAwesomeIcon icon={faToggleOn} aria-hidden="true" />
-                Activer
-              </button>
-              <button type="button" onClick={() => handleBulkSetActif(false)} disabled={bulkActionLoading} className="workspace-button secondary">
-                <FontAwesomeIcon icon={faToggleOff} aria-hidden="true" />
-                Désactiver
-              </button>
-              <button type="button" onClick={() => setSelectedUsers(new Set())} className="staff-link-button">
-                Désélectionner tout
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Tableau */}
-        <div className="staff-table-wrap" aria-busy={loading}>
-          {loading && (
-            <div className="staff-loading" role="status">
-              <FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" />
-              Chargement des {noun}s…
-            </div>
-          )}
-          {viewMode === 'cards' ? (
-            <>
-              <div className="staff-cards-head">
-                <label className="staff-check-hit staff-check-hit--wide">
-                  <input
-                    type="checkbox"
-                    className="staff-checkbox"
-                    ref={(el) => { if (el) el.indeterminate = selectedOnPage > 0 && selectedOnPage < pageIds.length; }}
-                    checked={selectedUsers.size === paginatedUsers.length && paginatedUsers.length > 0}
-                    onChange={handleSelectAll}
-                  />
-                  <span>Sélectionner tous les comptes de cette page</span>
-                </label>
+            <div className="emp-toolbar-end">
+              <label className="ui-inline-select">
+                <span className="sr-only">Trier par</span>
+                <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortKey)} className="ui-select ui-select--sm">
+                  <option value="nom-asc">Nom (A → Z)</option>
+                  <option value="nom-desc">Nom (Z → A)</option>
+                  <option value="recent">Plus récents</option>
+                  <option value="role">Rôle (hiérarchie)</option>
+                  {progressAvailable && <option value="perf-desc">Taux de réponse (meilleur)</option>}
+                  {progressAvailable && <option value="perf-asc">Taux de réponse (à suivre)</option>}
+                  {progressAvailable && <option value="alertes">Retards et rejets</option>}
+                </select>
+              </label>
+              <div className="ui-segmented" role="group" aria-label="Mode d’affichage">
+                <button type="button" aria-pressed={viewMode === 'list'} onClick={() => setViewMode('list')} title="Liste">
+                  <FontAwesomeIcon icon={faTableList} aria-hidden="true" /><span className="sr-only">Liste</span>
+                </button>
+                <button type="button" aria-pressed={viewMode === 'cards'} onClick={() => setViewMode('cards')} title="Cartes">
+                  <FontAwesomeIcon icon={faGrip} aria-hidden="true" /><span className="sr-only">Cartes</span>
+                </button>
               </div>
-              {paginatedUsers.length > 0 ? (
-                <ul className="staff-cards" aria-label={employeeDirectory ? 'Employés' : 'Utilisateurs'}>
-                  {paginatedUsers.map((u) => (
-                    <li key={u.id} className={`staff-card ${selectedUsers.has(u.id) ? 'is-selected' : ''} ${u.actif ? '' : 'is-inactive'}`}>
-                      <div className="staff-card-top">
-                        <label className="staff-check-hit">
-                          <input
-                            type="checkbox"
-                            className="staff-checkbox"
-                            checked={selectedUsers.has(u.id)}
-                            onChange={() => handleSelectUser(u.id)}
-                            aria-label={`Sélectionner ${u.nom}`}
-                          />
+            </div>
+          </div>
+
+          {(chips.length > 0 || hasActiveFilters) && (
+            <div className="emp-chips" aria-label="Filtres actifs">
+              <span className="emp-chips-count" aria-live="polite"><strong>{filteredUsers.length}</strong> {plural(filteredUsers.length, 'résultat')}</span>
+              {chips.map((c) => (
+                <button key={c.key} type="button" className="ui-chip" onClick={() => setFilters(c.clear(filters))} aria-label={`Retirer le filtre ${c.label}`}>
+                  {c.label} <FontAwesomeIcon icon={faTimes} aria-hidden="true" />
+                </button>
+              ))}
+              {hasActiveFilters && (
+                <button type="button" className="ui-link" onClick={() => { setFilters(EMPTY_FILTERS); setSearchTerm(''); }}>Tout effacer</button>
+              )}
+            </div>
+          )}
+
+          {/* En-tête de sélection */}
+          <div className="emp-selectbar">
+            <label className="ui-check ui-check--plain">
+              <input
+                type="checkbox"
+                ref={(el) => { if (el) el.indeterminate = selectedOnPage > 0 && !pageAllChecked; }}
+                checked={pageAllChecked}
+                onChange={handleSelectAll}
+                aria-label="Sélectionner tous les comptes de cette page"
+              />
+            </label>
+            <MenuButton label="Options de sélection" icon={faChevronDown} className="ui-icon-btn ui-icon-btn--sm" items={selectionItems} align="start" />
+            <span className="emp-selectbar-text">
+              {selectedUsers.size > 0
+                ? <><strong>{selectedUsers.size}</strong> {plural(selectedUsers.size, 'sélectionné')}{!allFilteredSelected && filteredUsers.length > selectedUsers.size && (
+                    <> · <button type="button" className="ui-link" onClick={() => selectWhere(() => true)}>Sélectionner les {filteredUsers.length} résultats</button></>
+                  )}</>
+                : <>{filteredUsers.length > 0 ? `${startIndex + 1}–${Math.min(endIndex, filteredUsers.length)} sur ${filteredUsers.length}` : 'Aucun résultat'}</>}
+            </span>
+          </div>
+
+          {/* Liste ou cartes */}
+          <div className="emp-results" aria-busy={loading}>
+            {loading && (
+              <div className="ui-loading" role="status">
+                <FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" /> Chargement des {noun}s…
+              </div>
+            )}
+            {paginatedUsers.length === 0 ? (
+              !loading && (
+                <div className="ui-empty">
+                  <span className="ui-empty-icon" aria-hidden="true"><FontAwesomeIcon icon={hasActiveFilters ? faSearch : faUsers} /></span>
+                  <strong>{hasActiveFilters ? 'Aucun résultat' : `Aucun ${noun} pour l’instant`}</strong>
+                  <p>{hasActiveFilters ? 'Essayez d’autres mots-clés ou retirez des filtres.' : `Ajoutez un ${noun} ou importez une liste.`}</p>
+                  {hasActiveFilters
+                    ? <button type="button" className="ui-btn ui-btn--secondary" onClick={() => { setFilters(EMPTY_FILTERS); setSearchTerm(''); }}>Effacer les filtres</button>
+                    : <button type="button" className="ui-btn ui-btn--primary" onClick={startCreate}><FontAwesomeIcon icon={faUserPlus} aria-hidden="true" /> Ajouter</button>}
+                </div>
+              )
+            ) : viewMode === 'cards' ? (
+              <ul className="emp-cards" aria-label={employeeDirectory ? 'Employés' : 'Utilisateurs'}>
+                {paginatedUsers.map((u) => {
+                  const p = perfByUser.get(u.id);
+                  return (
+                    <li key={u.id} className={`emp-card ${selectedUsers.has(u.id) ? 'is-selected' : ''} ${u.actif ? '' : 'is-inactive'}`}>
+                      <div className="emp-card-top">
+                        <label className="ui-check ui-check--plain">
+                          <input type="checkbox" checked={selectedUsers.has(u.id)} onChange={() => handleSelectUser(u.id)} aria-label={`Sélectionner ${u.nom}`} />
                         </label>
                         {renderStatus(u.actif)}
-                        <button
-                          type="button"
-                          className="staff-icon-button"
-                          onClick={() => handleEdit(u)}
-                          aria-label={`Modifier ${u.nom}`}
-                          title="Modifier"
-                        >
-                          <FontAwesomeIcon icon={faEdit} aria-hidden="true" />
-                        </button>
+                        <MenuButton label={`Actions pour ${u.nom}`} items={rowMenu(u)} />
                       </div>
-                      <div className="staff-card-identity">
-                        <span className="staff-avatar staff-avatar--lg" data-role={u.role} aria-hidden="true">{initials(u.nom)}</span>
-                        <div className="min-w-0">
-                          <h3 className="staff-card-name">
-                            <button type="button" className="staff-name" onClick={() => openResume(u)}>
-                              {u.nom}
-                            </button>
-                          </h3>
-                          <p className="staff-email">{u.email}</p>
-                        </div>
-                      </div>
-                      <div className="staff-meta">
-                        {renderRoleBadge(u.role)}
-                        {u.estSecrétaireDG && <span className="staff-flag">Secrétaire du DG</span>}
-                      </div>
-                      <dl className="staff-card-facts">
-                        <div>
-                          <dt>Direction</dt>
-                          <dd>{u.direction || <span className="staff-empty-value">Non affecté</span>}</dd>
-                        </div>
-                        <div>
-                          <dt>Service</dt>
-                          <dd>{u.service || <span className="staff-empty-value">—</span>}</dd>
-                        </div>
-                      </dl>
-                      <div className="staff-card-suivi">
-                        <span className="staff-card-suivi-label">Suivi des dossiers</span>
-                        {renderSuivi(u.id)}
-                      </div>
-                      <button type="button" className="staff-card-open" onClick={() => openResume(u)} aria-label={`Ouvrir la fiche de ${u.nom}`}>
-                        Voir la fiche
-                        <FontAwesomeIcon icon={faArrowRight} aria-hidden="true" />
+                      <button type="button" className="emp-card-identity" onClick={() => openResume(u)}>
+                        {avatar(u, 'lg')}
+                        <strong className="emp-card-name">{u.nom}</strong>
+                        <span className="emp-card-email">{u.email}</span>
                       </button>
+                      <div className="emp-card-tags">
+                        {renderRoleBadge(u.role)}
+                        {u.estSecrétaireDG && <span className="ui-badge ui-badge--accent">Secrétaire du DG</span>}
+                        {isTestAccount(u) && <span className="ui-badge">Test</span>}
+                      </div>
+                      <ul className="emp-card-facts">
+                        <li><FontAwesomeIcon icon={faSitemap} aria-hidden="true" /><span>{u.direction || <span className="ui-muted">Direction non renseignée</span>}</span></li>
+                        <li><FontAwesomeIcon icon={faBriefcase} aria-hidden="true" /><span>{u.service || <span className="ui-muted">Service non renseigné</span>}</span></li>
+                      </ul>
+                      <div className="emp-card-stats">
+                        <div><strong>{p?.assigned ?? (progressAvailable ? 0 : '—')}</strong><span>Tâches</span></div>
+                        <div><strong>{p?.responseRate == null ? '—' : `${p.responseRate} %`}</strong><span>Réponse</span></div>
+                        <div className={p?.late ? 'is-warn' : ''}><strong>{p?.late ?? (progressAvailable ? 0 : '—')}</strong><span>En retard</span></div>
+                      </div>
+                      {progressAvailable && (() => {
+                        const t = trendByUser.get(u.id);
+                        return <TrendMeter current={t?.current ?? null} previous={t?.previous ?? null} delta={t?.delta ?? null} months={TREND_MONTHS} name={u.nom} />;
+                      })()}
                     </li>
-                  ))}
-                </ul>
-              ) : (
-                <div className="staff-empty">
-                  <FontAwesomeIcon icon={faUsers} aria-hidden="true" />
-                  <strong>{loading ? 'Chargement…' : `Aucun ${noun} trouvé`}</strong>
-                  {!loading && (hasActiveFilters ? 'Modifiez ou réinitialisez les filtres.' : `Ajoutez un premier ${noun}.`)}
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className="ui-table-wrap">
+                <table className="ui-table emp-table">
+                  <caption className="sr-only">
+                    {employeeDirectory ? 'Employés de l’ARMP' : 'Utilisateurs'} — page {currentPage} sur {Math.max(totalPages, 1)}.
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" className="is-check"><span className="sr-only">Sélection</span></th>
+                      <th scope="col">{Noun}</th>
+                      <th scope="col" className="emp-col-role">Rôle</th>
+                      <th scope="col" className="emp-col-assign">Affectation</th>
+                      <th scope="col" className="emp-col-suivi">Réponse aux tâches</th>
+                      <th scope="col">Statut</th>
+                      <th scope="col" className="is-actions"><span className="sr-only">Actions</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paginatedUsers.map((u) => (
+                      <tr key={u.id} className={selectedUsers.has(u.id) ? 'is-selected' : undefined} onClick={() => openResume(u)}>
+                        <td className="is-check" onClick={(e) => e.stopPropagation()}>
+                          <label className="ui-check ui-check--plain">
+                            <input type="checkbox" checked={selectedUsers.has(u.id)} onChange={() => handleSelectUser(u.id)} aria-label={`Sélectionner ${u.nom}`} />
+                          </label>
+                        </td>
+                        <td>
+                          <div className="ui-person">
+                            {avatar(u)}
+                            <div className="ui-person-text">
+                              <button type="button" className="ui-person-name" onClick={(e) => { e.stopPropagation(); openResume(u); }}>{u.nom}</button>
+                              <span className="ui-person-sub">{u.email}</span>
+                              <span className="emp-inline-role">{renderRoleBadge(u.role)}</span>
+                            </div>
+                            {u.estSecrétaireDG && <span className="ui-badge ui-badge--accent emp-hide-sm">Secrétaire du DG</span>}
+                          </div>
+                        </td>
+                        <td className="emp-col-role">{renderRoleBadge(u.role)}</td>
+                        <td className="emp-col-assign">
+                          {u.direction || u.service ? (
+                            <div className="emp-assign">
+                              <span>{u.direction || '—'}</span>
+                              {u.service && <span className="ui-muted">{u.service}</span>}
+                            </div>
+                          ) : <span className="ui-muted">Non affecté</span>}
+                        </td>
+                        <td className="emp-col-suivi">{renderSuivi(u.id)}</td>
+                        <td>{renderStatus(u.actif)}</td>
+                        <td className="is-actions" onClick={(e) => e.stopPropagation()}>
+                          <div className="emp-row-actions">
+                            <button type="button" className="ui-icon-btn emp-hover-action" onClick={() => handleEdit(u)} aria-label={`Modifier ${u.nom}`} title="Modifier">
+                              <FontAwesomeIcon icon={faEdit} aria-hidden="true" />
+                            </button>
+                            <MenuButton label={`Actions pour ${u.nom}`} items={rowMenu(u)} />
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Pagination */}
+          {filteredUsers.length > 0 && (
+            <nav className="emp-pagination" aria-label="Pagination">
+              <label className="ui-inline-select">
+                <span>Lignes par page</span>
+                <select value={itemsPerPage} onChange={(e) => setItemsPerPage(Number(e.target.value))} className="ui-select ui-select--sm">
+                  {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+              <span className="emp-page-summary">{startIndex + 1}–{Math.min(endIndex, filteredUsers.length)} sur {filteredUsers.length}</span>
+              {totalPages > 1 && (
+                <div className="emp-page-buttons">
+                  <button type="button" className="ui-icon-btn" onClick={() => goToPage(currentPage - 1)} disabled={currentPage === 1} aria-label="Page précédente">
+                    <FontAwesomeIcon icon={faChevronLeft} aria-hidden="true" />
+                  </button>
+                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => {
+                    if (page === 1 || page === totalPages || (page >= currentPage - 1 && page <= currentPage + 1)) {
+                      return (
+                        <button type="button" key={page} className="emp-page" onClick={() => goToPage(page)} aria-current={currentPage === page ? 'page' : undefined} aria-label={`Page ${page}`}>
+                          {page}
+                        </button>
+                      );
+                    } else if (page === currentPage - 2 || page === currentPage + 2) {
+                      return <span key={page} className="emp-page-ellipsis" aria-hidden="true">…</span>;
+                    }
+                    return null;
+                  })}
+                  <button type="button" className="ui-icon-btn" onClick={() => goToPage(currentPage + 1)} disabled={currentPage === totalPages} aria-label="Page suivante">
+                    <FontAwesomeIcon icon={faChevronRight} aria-hidden="true" />
+                  </button>
                 </div>
               )}
-            </>
-          ) : (
-          <table className="staff-table">
-            <caption className="sr-only">
-              {employeeDirectory ? 'Employés de l’ARMP' : 'Utilisateurs'} — page {currentPage} sur {Math.max(totalPages, 1)}. Ouvrez une fiche en activant le nom.
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col" className="staff-check-cell">
-                  <label className="staff-check-hit">
-                    <input
-                      type="checkbox"
-                      className="staff-checkbox"
-                      ref={(el) => { if (el) el.indeterminate = selectedOnPage > 0 && selectedOnPage < pageIds.length; }}
-                      checked={selectedUsers.size === paginatedUsers.length && paginatedUsers.length > 0}
-                      onChange={handleSelectAll}
-                      aria-label="Sélectionner tous les comptes de cette page"
-                    />
-                  </label>
-                </th>
-                <th scope="col">{Noun}</th>
-                <th scope="col" className="hidden lg:table-cell">Affectation</th>
-                <th scope="col" className="hidden md:table-cell">Suivi des dossiers</th>
-                <th scope="col">Statut</th>
-                <th scope="col" className="staff-row-actions"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedUsers.length > 0 ? (
-                paginatedUsers.map((u) => (
-                  <tr
-                    key={u.id}
-                    className={selectedUsers.has(u.id) ? 'is-selected' : undefined}
-                    onClick={() => openResume(u)}
-                  >
-                    <td className="staff-check-cell" onClick={(e) => e.stopPropagation()}>
-                      <label className="staff-check-hit">
-                        <input
-                          type="checkbox"
-                          className="staff-checkbox"
-                          checked={selectedUsers.has(u.id)}
-                          onChange={() => handleSelectUser(u.id)}
-                          aria-label={`Sélectionner ${u.nom}`}
-                        />
-                      </label>
-                    </td>
-                    <td>
-                      <div className="staff-person">
-                        <span className="staff-avatar" data-role={u.role} aria-hidden="true">{initials(u.nom)}</span>
-                        <div className="min-w-0">
-                          <button
-                            type="button"
-                            className="staff-name"
-                            onClick={(e) => { e.stopPropagation(); openResume(u); }}
-                          >
-                            {u.nom}
-                          </button>
-                          <p className="staff-email">{u.email}</p>
-                          <div className="staff-meta">
-                            {renderRoleBadge(u.role)}
-                            {u.estSecrétaireDG && <span className="staff-flag">Secrétaire du DG</span>}
-                          </div>
-                          {(u.direction || u.service) && (
-                            <p className="staff-assign-inline lg:hidden">{[u.direction, u.service].filter(Boolean).join(' · ')}</p>
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="hidden lg:table-cell">
-                      {u.direction || u.service ? (
-                        <div className="staff-assign">
-                          {u.direction && <div className="staff-assign-direction">{u.direction}</div>}
-                          {u.service && <div className="staff-assign-service">{u.service}</div>}
-                        </div>
-                      ) : (
-                        <span className="staff-empty-value">Non affecté</span>
-                      )}
-                    </td>
-                    <td className="hidden md:table-cell">{renderSuivi(u.id)}</td>
-                    <td>{renderStatus(u.actif)}</td>
-                    <td className="staff-row-actions" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        className="staff-icon-button"
-                        onClick={() => handleEdit(u)}
-                        aria-label={`Modifier ${u.nom}`}
-                        title="Modifier"
-                      >
-                        <FontAwesomeIcon icon={faEdit} aria-hidden="true" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={6} className="staff-empty">
-                    <FontAwesomeIcon icon={faUsers} aria-hidden="true" />
-                    <strong>{loading ? 'Chargement…' : `Aucun ${noun} trouvé`}</strong>
-                    {!loading && (hasActiveFilters ? 'Modifiez ou réinitialisez les filtres.' : `Ajoutez un premier ${noun}.`)}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+            </nav>
           )}
+        </section>
+      </div>
+      )}
+
+      {/* Barre d'actions flottante sur la sélection */}
+      {selectedUsers.size > 0 && tab === 'annuaire' && (
+        <div className="emp-bulkbar" role="region" aria-label="Actions sur la sélection">
+          <span className="emp-bulkbar-count"><strong>{selectedUsers.size}</strong> {plural(selectedUsers.size, 'sélectionné')}</span>
+          <span className="emp-bulkbar-sep" aria-hidden="true" />
+          <button type="button" onClick={() => { setBulkNewRole(''); setShowBulkRoleModal(true); }} disabled={bulkActionLoading}>
+            <FontAwesomeIcon icon={faShieldAlt} aria-hidden="true" /> <span>Rôle</span>
+          </button>
+          <button type="button" onClick={() => handleBulkSetActif(true)} disabled={bulkActionLoading}>
+            <FontAwesomeIcon icon={faToggleOn} aria-hidden="true" /> <span>Activer</span>
+          </button>
+          <button type="button" onClick={() => handleBulkSetActif(false)} disabled={bulkActionLoading}>
+            <FontAwesomeIcon icon={faToggleOff} aria-hidden="true" /> <span>Désactiver</span>
+          </button>
+          <button type="button" onClick={() => handleExportIdentifiants(selectedUsersList)} disabled={exporting}>
+            <FontAwesomeIcon icon={faFileExport} aria-hidden="true" /> <span>Exporter</span>
+          </button>
+          <button type="button" className="is-danger" onClick={() => requestDelete(selectedUsersList, 'selection')} disabled={bulkActionLoading || !!deleteProgress}>
+            <FontAwesomeIcon icon={faTrash} aria-hidden="true" /> <span>Supprimer</span>
+          </button>
+          <span className="emp-bulkbar-sep" aria-hidden="true" />
+          <button type="button" className="emp-bulkbar-close" onClick={() => setSelectedUsers(new Set())} aria-label="Tout désélectionner" title="Tout désélectionner">
+            <FontAwesomeIcon icon={faTimes} aria-hidden="true" />
+          </button>
         </div>
+      )}
 
-        {/* Pagination — composant partagé de la liste des courriers */}
-        {totalPages > 1 && (
-          <nav className="courrier-pagination staff-pagination" aria-label="Pagination">
-            <p className="courrier-page-summary">
-              <strong>{startIndex + 1}</strong>–<strong>{Math.min(endIndex, filteredUsers.length)}</strong> sur {filteredUsers.length}
-            </p>
-            <div className="courrier-page-buttons">
-              <button type="button" onClick={() => goToPage(currentPage - 1)} disabled={currentPage === 1} aria-label="Page précédente">
-                <FontAwesomeIcon icon={faChevronLeft} aria-hidden="true" />
-              </button>
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => {
-                if (page === 1 || page === totalPages || (page >= currentPage - 1 && page <= currentPage + 1)) {
-                  return (
-                    <button
-                      type="button"
-                      key={page}
-                      onClick={() => goToPage(page)}
-                      aria-current={currentPage === page ? 'page' : undefined}
-                      aria-label={`Page ${page}`}
-                    >
-                      {page}
-                    </button>
-                  );
-                } else if (page === currentPage - 2 || page === currentPage + 2) {
-                  return <span key={page} className="courrier-page-ellipsis" aria-hidden="true">…</span>;
-                }
-                return null;
-              })}
-              <button type="button" onClick={() => goToPage(currentPage + 1)} disabled={currentPage === totalPages} aria-label="Page suivante">
-                <FontAwesomeIcon icon={faChevronRight} aria-hidden="true" />
-              </button>
-            </div>
-          </nav>
-        )}
-      </section>
+      {/* Progression d'une suppression en cours */}
+      {deleteProgress && (
+        <div className="emp-toast" role="status">
+          <FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" />
+          Suppression {deleteProgress.done}/{deleteProgress.total}…
+          <span className="emp-toast-bar"><span style={{ width: `${(deleteProgress.done / Math.max(1, deleteProgress.total)) * 100}%` }} /></span>
+        </div>
+      )}
+      {!deleteProgress && notice && (
+        <div className={`emp-toast ${notice.tone === 'error' ? 'is-error' : ''}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
+          <FontAwesomeIcon icon={notice.tone === 'error' ? faTriangleExclamation : faCheck} aria-hidden="true" />
+          <span>{notice.text}</span>
+          <button type="button" className="ui-icon-btn ui-icon-btn--sm" onClick={() => setNotice(null)} aria-label="Fermer le message"><FontAwesomeIcon icon={faTimes} aria-hidden="true" /></button>
+        </div>
+      )}
 
-      {/* Fenêtre création / modification (assistant en 3 étapes) */}
+      {/* Drawer : filtres */}
+      {showFilters && (
+        <FiltersDrawer
+          value={filters}
+          directions={uniqueDirections}
+          services={uniqueServices}
+          roleLabel={roleLabel}
+          roles={ROLE_ORDER.filter((r) => users.some((u) => u.role === r) || r !== Role.SUPER_ADMIN)}
+          suiviAvailable={progressAvailable}
+          countFor={countFor}
+          noun={noun}
+          onApply={setFilters}
+          onClose={() => setShowFilters(false)}
+        />
+      )}
+
+      {/* Drawer : nettoyage */}
+      {showCleanup && (
+        <CleanupDrawer
+          users={users}
+          currentUserId={user?.id}
+          canDeleteAll={canDeleteAll}
+          perf={perfByUser}
+          perfReady={progressAvailable}
+          noun={noun}
+          onDelete={(list, scope) => requestDelete(list, scope, () => setShowCleanup(false))}
+          onClose={() => setShowCleanup(false)}
+        />
+      )}
+
+      {/* Drawer : création / modification (assistant en 3 étapes) */}
       {showForm && (
         <AccessibleDialog
           onClose={resetForm}
+          size="md"
           icon={<FontAwesomeIcon icon={editingUser ? faEdit : faUserPlus} />}
           title={editingUser ? `Modifier ${editingUser.nom}` : (employeeDirectory ? 'Ajouter un employé' : 'Nouvel utilisateur')}
           description={`Étape ${currentStep} sur ${formSteps.length} · ${formSteps[currentStep - 1].description}`}
           closeOnBackdrop={false}
           headerExtra={
-            <ol className="staff-steps" aria-label="Étapes">
+            <ol className="ui-steps" aria-label="Étapes">
               {formSteps.map((step) => (
                 <li
                   key={step.id}
-                  className={`staff-step ${currentStep === step.id ? 'is-current' : ''} ${currentStep > step.id ? 'is-done' : ''}`}
+                  className={`${currentStep === step.id ? 'is-current' : ''} ${currentStep > step.id ? 'is-done' : ''}`}
                   aria-current={currentStep === step.id ? 'step' : undefined}
                 >
-                  <span className="staff-step-index" aria-hidden="true">
+                  <span className="ui-step-index" aria-hidden="true">
                     {currentStep > step.id ? <FontAwesomeIcon icon={faCheck} /> : step.id}
                   </span>
-                  <span className="staff-step-label">{step.title}</span>
+                  <span className="ui-step-label">{step.title}</span>
                   {currentStep > step.id && <span className="sr-only"> (terminée)</span>}
                 </li>
               ))}
@@ -1417,7 +1513,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
             <button type="submit" hidden tabIndex={-1} aria-hidden="true" />
           </form>
           {submitError && (
-            <p role="alert" className="staff-callout staff-callout--warning mt-4">
+            <p role="alert" className="ui-alert ui-alert--danger">
               <FontAwesomeIcon icon={faTriangleExclamation} aria-hidden="true" />
               <span>{submitError}</span>
             </p>
@@ -1425,7 +1521,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
         </AccessibleDialog>
       )}
 
-      {/* Fenêtre d'import Excel / CSV */}
+      {/* Drawer : import Excel / CSV */}
       {showImport && (
         <ImportEmployesDialog
           existingUsers={users}
@@ -1437,81 +1533,91 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
         />
       )}
 
-      {/* Fenêtre action groupée : changer le rôle */}
+      {/* Drawer : changer le rôle de la sélection */}
       {showBulkRoleModal && (
         <AccessibleDialog
-          size="md"
+          size="sm"
           onClose={closeBulkRole}
           closeDisabled={bulkActionLoading}
           icon={<FontAwesomeIcon icon={faShieldAlt} />}
           title="Changer le rôle"
           description={`${selectedUsers.size} ${plural(selectedUsers.size, noun)} ${plural(selectedUsers.size, 'sélectionné')}.`}
           footer={
-            <div className="workspace-actions">
-              <button type="button" onClick={closeBulkRole} disabled={bulkActionLoading} className="workspace-button secondary">
+            <>
+              <button type="button" onClick={closeBulkRole} disabled={bulkActionLoading} className="ui-btn ui-btn--secondary">
                 Annuler
               </button>
-              <button type="button" onClick={handleBulkChangeRole} disabled={!bulkNewRole || bulkActionLoading} className="workspace-button">
-                {bulkActionLoading ? <><FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" /> Application…</> : 'Appliquer'}
+              <button type="button" onClick={handleBulkChangeRole} disabled={!bulkNewRole || bulkActionLoading} className="ui-btn ui-btn--primary">
+                {bulkActionLoading ? <><FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" /> Application…</> : 'Appliquer le rôle'}
               </button>
-            </div>
+            </>
           }
         >
-          <div className="staff-field">
-            <label className="staff-label" htmlFor={`${uid}-bulkrole`}>Nouveau rôle</label>
-            <select
-              id={`${uid}-bulkrole`}
-              data-autofocus
-              value={bulkNewRole}
-              onChange={(e) => setBulkNewRole((e.target.value || '') as Role | '')}
-              className="staff-select"
-            >
-              <option value="">Sélectionner un rôle</option>
+          <fieldset className="staff-form-section">
+            <legend>Nouveau rôle</legend>
+            <div className="staff-role-options staff-role-options--single">
               {Object.values(Role)
                 .filter(r => r !== Role.SUPER_ADMIN && (r !== Role.DIRECTEUR_GENERAL || !existingDG))
-                .map(role => (
-                  <option key={role} value={role}>{roleLabel(role)}</option>
+                .map((role, i) => (
+                  <label key={role} className="staff-role-option">
+                    <input type="radio" name={`${uid}-bulkrole`} value={role} checked={bulkNewRole === role} onChange={() => setBulkNewRole(role)} data-autofocus={i === 0 ? true : undefined} />
+                    <span>
+                      <strong>{ROLE_META[role].label}</strong>
+                      <span>{ROLE_META[role].description}</span>
+                    </span>
+                  </label>
                 ))}
-            </select>
-            {bulkNewRole && <p className="staff-hint">{ROLE_META[bulkNewRole].description}</p>}
+            </div>
+          </fieldset>
+          <div className="emp-avatar-stack" aria-label="Comptes concernés">
+            {selectedUsersList.slice(0, 8).map((u) => <span key={u.id} title={u.nom}>{avatar(u, 'sm')}</span>)}
+            {selectedUsersList.length > 8 && <span className="ui-muted">+{selectedUsersList.length - 8}</span>}
           </div>
         </AccessibleDialog>
       )}
 
-      {/* Fiche détaillée */}
-      {showResumeModal && selectedUserForResume && (
+      {/* Drawer : fiche employé (profil + performance en direct) */}
+      {showResumeModal && resumeUser && (
         <AccessibleDialog
+          size="lg"
           onClose={closeResume}
-          icon={<FontAwesomeIcon icon={faUser} />}
-          title={selectedUserForResume.nom}
-          description={selectedUserForResume.email}
+          icon={avatar(resumeUser, 'md')}
+          title={resumeUser.nom}
+          description={<>{roleLabel(resumeUser.role)}{resumeUser.direction ? ` · ${resumeUser.direction}` : ''}</>}
+          headerExtra={
+            <div className="ui-drawer-tabs" role="tablist" aria-label="Sections de la fiche">
+              <button type="button" role="tab" aria-selected={resumeTab === 'profil'} onClick={() => setResumeTab('profil')}>Profil</button>
+              <button type="button" role="tab" aria-selected={resumeTab === 'performance'} onClick={() => setResumeTab('performance')}>
+                Performance {resumePerf && resumePerf.pending > 0 && <span className="ui-count">{resumePerf.pending}</span>}
+              </button>
+            </div>
+          }
           footer={
             <>
               <button
                 type="button"
-                onClick={async () => {
-                  const deleted = await handleDelete(selectedUserForResume.id, selectedUserForResume.nom);
-                  if (deleted) closeResume();
-                }}
-                className="workspace-button staff-btn-danger"
+                onClick={() => handleDelete(resumeUser, closeResume)}
+                className="ui-btn ui-btn--danger-ghost"
+                disabled={resumeUser.id === user?.id}
               >
                 <FontAwesomeIcon icon={faTrash} aria-hidden="true" />
                 Supprimer
               </button>
-              <div className="workspace-actions">
+              <div className="ui-btn-row">
                 <button
                   type="button"
-                  onClick={() => { handleToggleActive(selectedUserForResume.id, selectedUserForResume.actif); closeResume(); }}
-                  className="workspace-button secondary"
+                  onClick={() => { handleToggleActive(resumeUser.id, resumeUser.actif); closeResume(); }}
+                  className="ui-btn ui-btn--secondary"
+                  disabled={resumeUser.id === user?.id}
                 >
-                  <FontAwesomeIcon icon={selectedUserForResume.actif ? faToggleOff : faToggleOn} aria-hidden="true" />
-                  {selectedUserForResume.actif ? 'Désactiver' : 'Activer'}
+                  <FontAwesomeIcon icon={resumeUser.actif ? faToggleOff : faToggleOn} aria-hidden="true" />
+                  {resumeUser.actif ? 'Désactiver' : 'Activer'}
                 </button>
                 <button
                   type="button"
                   data-autofocus
-                  onClick={() => { handleEdit(selectedUserForResume); closeResume(); }}
-                  className="workspace-button"
+                  onClick={() => { handleEdit(resumeUser); closeResume(); }}
+                  className="ui-btn ui-btn--primary"
                 >
                   <FontAwesomeIcon icon={faEdit} aria-hidden="true" />
                   Modifier
@@ -1520,138 +1626,54 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
             </>
           }
         >
-          <div className="staff-form">
-            <div className="staff-person">
-              <span className="staff-avatar staff-avatar--lg" data-role={selectedUserForResume.role} aria-hidden="true">
-                {initials(selectedUserForResume.nom)}
-              </span>
-              <div className="staff-meta">
-                {renderRoleBadge(selectedUserForResume.role)}
-                {renderStatus(selectedUserForResume.actif)}
-                {selectedUserForResume.estSecrétaireDG && <span className="staff-flag">Secrétaire du DG</span>}
+          {resumeTab === 'profil' ? (
+            <div className="ui-stack">
+              <div className="emp-profile-tags">
+                {renderRoleBadge(resumeUser.role)}
+                {renderStatus(resumeUser.actif)}
+                {resumeUser.estSecrétaireDG && <span className="ui-badge ui-badge--accent">Secrétaire du DG</span>}
+                {isTestAccount(resumeUser) && <span className="ui-badge">Compte de test</span>}
               </div>
+              <dl className="ui-desc">
+                <div><dt><FontAwesomeIcon icon={faEnvelope} aria-hidden="true" /> E-mail</dt><dd>{resumeUser.email}</dd></div>
+                <div><dt><FontAwesomeIcon icon={faSitemap} aria-hidden="true" /> Direction</dt><dd>{resumeUser.direction || '—'}</dd></div>
+                <div><dt><FontAwesomeIcon icon={faBriefcase} aria-hidden="true" /> Service</dt><dd>{resumeUser.service || '—'}</dd></div>
+                {resumeUser.entiteId && (
+                  <div><dt><FontAwesomeIcon icon={faSitemap} aria-hidden="true" /> Organigramme</dt><dd>{entiteOrganisationnelleService.getEntityHierarchy(resumeUser.entiteId).map((e) => e.nom).join(' → ') || '—'}</dd></div>
+                )}
+                <div><dt><FontAwesomeIcon icon={faShieldAlt} aria-hidden="true" /> Rôle</dt><dd>{roleLabel(resumeUser.role)} <span className="ui-muted">— {ROLE_META[resumeUser.role]?.description}</span></dd></div>
+                <div><dt><FontAwesomeIcon icon={faCalendarDays} aria-hidden="true" /> Créé le</dt><dd>{formatDate(resumeUser.dateCreation)}</dd></div>
+              </dl>
+              {progressAvailable && (
+                <button type="button" className="emp-perf-teaser" onClick={() => setResumeTab('performance')}>
+                  <span>
+                    <strong>{resumePerf?.responseRate == null ? 'Aucune tâche' : `${resumePerf.responseRate} % de réponse`}</strong>
+                    <span className="ui-muted">{resumePerf ? `${resumePerf.answered}/${resumePerf.assigned} tâches · délai médian ${formatDelay(resumePerf.medianResponseHours)} · dernière activité ${relativeTime(resumePerf.lastActivity, now)}` : 'Aucune tâche assignée pour le moment.'}</span>
+                  </span>
+                  <FontAwesomeIcon icon={faArrowRight} aria-hidden="true" />
+                </button>
+              )}
             </div>
-
-            <dl className="staff-detail-grid">
-              <div>
-                <dt>Direction</dt>
-                <dd>{selectedUserForResume.direction || '—'}</dd>
-              </div>
-              <div>
-                <dt>Service</dt>
-                <dd>{selectedUserForResume.service || '—'}</dd>
-              </div>
-              {selectedUserForResume.entiteId && (
-                <div className="is-wide">
-                  <dt>Place dans l’organigramme</dt>
-                  <dd>
-                    {entiteOrganisationnelleService
-                      .getEntityHierarchy(selectedUserForResume.entiteId)
-                      .map((e) => e.nom)
-                      .join(' → ') || '—'}
-                  </dd>
-                </div>
-              )}
-              <div>
-                <dt>Statut</dt>
-                <dd>{selectedUserForResume.actif ? 'Actif' : 'Inactif'}</dd>
-              </div>
-              <div>
-                <dt>Créé le</dt>
-                <dd>{formatDate(selectedUserForResume.dateCreation)}</dd>
-              </div>
-            </dl>
-
-            {/* Suivi de la performance */}
-            <section aria-labelledby={`${uid}-perf`}>
-              <h3 id={`${uid}-perf`} className="staff-section-title">
-                <FontAwesomeIcon icon={faChartLine} aria-hidden="true" /> Suivi du traitement des dossiers
-              </h3>
-              {!laravelApiService.isConfigured() ? (
-                <p className="staff-hint">Le suivi nécessite la connexion à l’API.</p>
-              ) : progressState === 'error' ? (
-                <p className="staff-hint">Le suivi des dossiers est indisponible pour le moment.</p>
-              ) : !resumeProgress || resumeProgress.assigned === 0 ? (
-                <p className="staff-hint">{progressState === 'loading' ? 'Chargement du suivi…' : 'Aucun dossier confié dans votre périmètre.'}</p>
-              ) : (
-                <>
-                  <div className="staff-perf">
-                    <div className="staff-perf-rate">
-                      <strong>{resumeProgress.performance != null ? `${resumeProgress.performance} %` : '—'}</strong>
-                      <span>taux de traitement</span>
-                      <progress value={resumeProgress.performance || 0} max={100} aria-label="Taux de traitement" />
-                      <small>Dossiers traités ou archivés ÷ dossiers confiés</small>
-                    </div>
-                    <dl className="staff-perf-grid">
-                      <div><dt>Confiés</dt><dd>{resumeProgress.assigned}</dd></div>
-                      <div><dt>Traités</dt><dd>{resumeProgress.processed}</dd></div>
-                      <div><dt>À terminer</dt><dd>{resumeProgress.remaining}</dd></div>
-                      <div><dt>En cours</dt><dd>{resumeProgress.current}</dd></div>
-                      <div className={resumeProgress.late > 0 ? 'is-late' : undefined}><dt>En retard</dt><dd>{resumeProgress.late}</dd></div>
-                      <div className={resumeProgress.blocked > 0 ? 'is-blocked' : undefined}><dt>Bloqués</dt><dd>{resumeProgress.blocked}</dd></div>
-                    </dl>
-                  </div>
-
-                  <h4 className="staff-subtitle">Dossiers</h4>
-                  {dossiersError ? (
-                    <p className="staff-hint">{dossiersError}</p>
-                  ) : !personDossiers ? (
-                    <p className="staff-hint" role="status">Chargement des dossiers…</p>
-                  ) : personDossiers.items.length === 0 ? (
-                    <p className="staff-hint">Aucun dossier à afficher.</p>
-                  ) : (
-                    <>
-                      <ul className="staff-dossiers">
-                        {personDossiers.items.map((d) => (
-                          <li key={`${d.courrierId}-${d.step ?? ''}`} className={d.isBlocked ? 'is-blocked' : d.isLate ? 'is-late' : undefined}>
-                            <div className="staff-dossier-head">
-                              <span className="staff-dossier-ref">{d.reference || '—'}</span>
-                              {d.isBlocked && <span className="staff-alert staff-alert--blocked">Bloqué</span>}
-                              {!d.isBlocked && d.isLate && <span className="staff-alert staff-alert--late">En retard</span>}
-                            </div>
-                            <p className="staff-dossier-subject">{d.objet || 'Sans objet'}</p>
-                            <p className="staff-dossier-meta">
-                              {DOSSIER_STATE_LABELS[d.state] || d.state}
-                              {d.step ? ` · ${d.step}` : ''}
-                              {d.deadline ? ` · échéance ${formatDate(d.deadline)}` : ''}
-                              {d.totalSteps > 0 ? ` · ${d.completedSteps}/${d.totalSteps} étapes` : ''}
-                            </p>
-                            {d.isBlocked && d.reason && <p className="staff-dossier-reason">Motif : {d.reason}</p>}
-                          </li>
-                        ))}
-                      </ul>
-                      {personDossiers.pagination.pages > 1 && (
-                        <div className="staff-dossiers-nav">
-                          <button type="button" className="workspace-button secondary" disabled={dossiersPage <= 1} onClick={() => setDossiersPage((p) => Math.max(1, p - 1))}>
-                            <FontAwesomeIcon icon={faChevronLeft} aria-hidden="true" /> Précédents
-                          </button>
-                          <span>Page {personDossiers.pagination.page} sur {personDossiers.pagination.pages} · {personDossiers.pagination.total} dossiers</span>
-                          <button type="button" className="workspace-button secondary" disabled={dossiersPage >= personDossiers.pagination.pages} onClick={() => setDossiersPage((p) => p + 1)}>
-                            Suivants <FontAwesomeIcon icon={faChevronRight} aria-hidden="true" />
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </>
-              )}
-            </section>
-          </div>
+          ) : (
+            laravelApiService.isConfigured()
+              ? <PersonPerformance userId={resumeUser.id} live={live} now={now} />
+              : <p className="ui-hint">Le suivi nécessite la connexion à l’API.</p>
+          )}
         </AccessibleDialog>
       )}
 
-      {/* Fenêtre de génération de comptes de test */}
+      {/* Drawer : génération de comptes de test */}
       {showGenerateModal && (
         <AccessibleDialog
-          size="md"
+          size="sm"
           onClose={closeGenerate}
           closeDisabled={generating}
           icon={<FontAwesomeIcon icon={faFlask} />}
           title="Générer des comptes de test"
           description="Répartition automatique sur les entités de l’organigramme."
           footer={
-            <div className="workspace-actions">
-              <button type="button" onClick={closeGenerate} disabled={generating} className="workspace-button secondary">
+            <>
+              <button type="button" onClick={closeGenerate} disabled={generating} className="ui-btn ui-btn--secondary">
                 Annuler
               </button>
               <button
@@ -1660,37 +1682,37 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
                   setGenerating(true);
                   try {
                     const result = await adminService.generateTestUsers(generateCount);
-                    alert(`✅ ${result.created} utilisateurs créés${result.errors > 0 ? `\n⚠️ ${result.errors} erreurs` : ''}`);
+                    notify(`${result.created} comptes de test créés${result.errors > 0 ? `, ${result.errors} erreurs` : ''}.`, result.errors > 0 ? 'error' : 'ok');
                     loadUsers();
                     setShowGenerateModal(false);
                     setGenerateAck(false);
                     setGenerateCount(300);
                   } catch (e) {
                     console.error(e);
-                    alert('Erreur lors de la génération');
+                    notify('Erreur lors de la génération', 'error');
                   } finally {
                     setGenerating(false);
                   }
                 }}
                 disabled={generating || !generateAck}
-                className="workspace-button"
+                className="ui-btn ui-btn--primary"
               >
                 {generating
                   ? <><FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" /> Génération…</>
                   : <><FontAwesomeIcon icon={faUserPlus} aria-hidden="true" /> Générer {generateCount}</>}
               </button>
-            </div>
+            </>
           }
         >
-          <div className="staff-form">
-            <p className="staff-callout staff-callout--warning">
+          <div className="ui-stack">
+            <p className="ui-alert ui-alert--warning">
               <FontAwesomeIcon icon={faTriangleExclamation} aria-hidden="true" />
               <span>
-                Les comptes sont créés dans la <strong>base de données réelle</strong> de l’application : ils apparaîtront dans l’annuaire et l’organigramme. À réserver aux environnements de test.
+                Les comptes sont créés dans la <strong>base de données réelle</strong> de l’application : ils apparaîtront dans l’annuaire et l’organigramme. Supprimez-les ensuite avec « Nettoyage des comptes ».
               </span>
             </p>
-            <div className="staff-field">
-              <label className="staff-label" htmlFor={`${uid}-gencount`}>Nombre de comptes (1 à 1 000)</label>
+            <div className="ui-field">
+              <label className="ui-label" htmlFor={`${uid}-gencount`}>Nombre de comptes (1 à 1 000)</label>
               <input
                 id={`${uid}-gencount`}
                 type="number"
@@ -1699,11 +1721,10 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
                 value={generateCount}
                 onChange={(e) => setGenerateCount(Math.max(1, Math.min(1000, parseInt(e.target.value) || 1)))}
                 disabled={generating}
-                className="staff-input"
+                className="ui-input"
               />
-              <p className="staff-hint">Répartition automatique sur directions, services, divisions, bureaux et cellules.</p>
             </div>
-            <div className="staff-callout staff-callout--info">
+            <div className="ui-alert ui-alert--info">
               <FontAwesomeIcon icon={faInfoCircle} aria-hidden="true" />
               <div>
                 <strong>Répartition des rôles</strong>
@@ -1714,23 +1735,20 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
                 </ul>
               </div>
             </div>
-            <label className="staff-toggle" htmlFor={`${uid}-genack`}>
-              <span>
-                <strong>Je confirme vouloir créer {generateCount} comptes</strong>
-                <span className="staff-hint">Cette confirmation active le bouton « Générer ».</span>
-              </span>
+            <label className="ui-check ui-check--card">
               <input
-                id={`${uid}-genack`}
                 type="checkbox"
                 checked={generateAck}
                 onChange={(e) => setGenerateAck(e.target.checked)}
                 disabled={generating}
-                className="staff-checkbox"
               />
+              <span><strong>Je confirme vouloir créer {generateCount} comptes</strong><span className="ui-hint">Cette confirmation active le bouton « Générer ».</span></span>
             </label>
           </div>
         </AccessibleDialog>
       )}
+
+      {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
     </div>
   );
 };
