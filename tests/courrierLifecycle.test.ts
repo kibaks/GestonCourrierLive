@@ -58,3 +58,22 @@ test('libellés de durée', () => {
   assert.equal(elapsedLabel(0, 5 * 3600000), '5 h');
   assert.equal(elapsedLabel(0, 3 * 86400000), '3 j');
 });
+
+import { parseDirectory, phaseActor, stageActor, unitName } from '../src/utils/courrierLifecycle.ts';
+
+test('acteurs des étapes et des phases', () => {
+  assert.equal(unitName('Direction Générale > DAF > Service paie'), 'Service paie');
+  assert.equal(unitName(''), undefined);
+  const actors = { secretariat: 'Awa', dg: 'Jean', unit: 'DAF', agent: 'Paul', orientedBy: 'Jean' };
+  assert.equal(stageActor('ENREGISTRE', actors), 'Awa');
+  assert.equal(stageActor('ASSIGNE', actors), 'DAF · par Jean');
+  assert.equal(stageActor('EN_TRAITEMENT', { unit: 'DAF' }), 'DAF');
+  assert.equal(stageActor('TRAITE', {}), undefined);
+  const directory = parseDirectory({ entities: [{ id: 'e1', nom: 'Direction juridique' }], agents: [{ id: 'a1', name: 'Marie' }] });
+  assert.equal(phaseActor('INSTRUCTION', { targetEntityId: 'e1' }, directory, actors), 'Direction juridique');
+  assert.equal(phaseActor('INSTRUCTION', { targetEntityId: 'e1', targetFromCourrier: true }, directory, actors), 'DAF');
+  assert.equal(phaseActor('EXECUTION', { agentId: 'a1' }, directory, actors), 'Marie');
+  assert.equal(phaseActor('EXECUTION', {}, parseDirectory(null), { unit: 'DAF' }), 'DAF');
+  assert.equal(phaseActor('ORIENTATION', {}, directory, {}), 'Directeur général');
+  assert.equal(phaseActor('SECRETARIAT', {}, directory, actors), 'Secrétariat · Awa');
+});

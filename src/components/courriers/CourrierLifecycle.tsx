@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { getAuthToken, getBaseUrl } from '../../services/laravelApiService';
-import { elapsedLabel, hoursLabel, lifecycleStages, matchProcedure, parseProcedures, procedurePlan, stageIndex, type ProcedureConfig, type Urgency } from '../../utils/courrierLifecycle';
+import { elapsedLabel, hoursLabel, lifecycleStages, matchProcedure, parseDirectory, parseProcedures, phaseActor, procedurePlan, stageActor, stageIndex, type LifecycleActors, type ProcedureConfig, type ProcedureDirectory, type Urgency } from '../../utils/courrierLifecycle';
 import { formatDate } from '../../utils/courrierPreview';
 import './courrier-lifecycle.css';
 
@@ -8,13 +8,15 @@ type Props = {
   courrier: { statut: string; type: string; sens?: string | null; direction?: string | null; dateEnregistrement?: Date | string; createdAt?: Date | string; updatedAt?: Date | string };
   urgency: Urgency;
   canConfigure: boolean;
+  actors?: LifecycleActors;
 };
 
 const URGENCY_LABEL: Record<Urgency, string> = { BASSE: 'urgence basse', NORMALE: 'urgence normale', HAUTE: 'urgence haute', URGENTE: 'urgent' };
 
 /** Cycle de vie du courrier : où il en est, la procédure paramétrée qui le gouverne et son échéance. */
-export default function CourrierLifecycle({ courrier, urgency, canConfigure }: Props) {
+export default function CourrierLifecycle({ courrier, urgency, canConfigure, actors = {} }: Props) {
   const [procedures, setProcedures] = useState<ProcedureConfig[] | null>(null);
+  const [directory, setDirectory] = useState<ProcedureDirectory>(parseDirectory(null));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -23,6 +25,7 @@ export default function CourrierLifecycle({ courrier, urgency, canConfigure }: P
         if (!response.ok) return; // procédures non accessibles (droits ou serveur) : le cycle s'affiche sans échéance
         const json = await response.json().catch(() => null);
         setProcedures(parseProcedures(json?.data));
+        setDirectory(parseDirectory(json?.data));
       })
       .catch(() => undefined);
     return () => controller.abort();
@@ -69,6 +72,7 @@ export default function CourrierLifecycle({ courrier, urgency, canConfigure }: P
             <span className="clc-dot" aria-hidden="true">{stage.state === 'done' ? '✓' : index + 1}</span>
             <span className="clc-stage-text">
               <strong>{stage.label}</strong>
+              {(() => { const who = stageActor(stage.code, actors); return who ? <span className="clc-actor" title={who}>{stage.state === 'upcoming' ? `Prévu : ${who}` : who}</span> : null; })()}
               <small>{index === 0 && startOk ? formatDate(start) : stage.state === 'current' ? 'Étape actuelle' : stage.state === 'done' ? 'Franchie' : 'À venir'}</small>
             </span>
             <span className="sr-only">{stage.state === 'done' ? ' (franchie)' : stage.state === 'current' ? ' (étape actuelle)' : ' (à venir)'}</span>
@@ -88,7 +92,7 @@ export default function CourrierLifecycle({ courrier, urgency, canConfigure }: P
               return (
                 <li key={phase.code} className={`is-${phase.state} ${overdue ? 'is-overdue' : ''}`}>
                   <span className="clc-phase-dot" aria-hidden="true" />
-                  <span className="clc-phase-label">{phase.label}</span>
+                  <span className="clc-phase-label">{phase.label}{(() => { const who = phaseActor(phase.code, procedure, directory, actors); return who ? <span className="clc-phase-actor">{who}</span> : null; })()}</span>
                   <span className="clc-phase-hours">{hoursLabel(phase.hours)}</span>
                   <span className="clc-phase-deadline">{phase.state === 'done' ? 'Terminée' : `${overdue ? 'Dépassée · ' : 'Avant le '}${formatDate(phase.deadline, true)}`}</span>
                 </li>

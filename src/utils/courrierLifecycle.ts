@@ -34,7 +34,7 @@ export function lifecycleStages(statut: string): { code: StageCode; label: strin
 
 export type Urgency = 'BASSE' | 'NORMALE' | 'HAUTE' | 'URGENTE';
 export type ProcedurePhase = { code: string; label?: string | null; hours: number; hoursByUrgency?: Partial<Record<Urgency, number>> };
-export type ProcedureConfig = { id: string; nom: string; actif: boolean; ordre: number; type: string; sens: string; direction: string | null; phases: ProcedurePhase[] };
+export type ProcedureConfig = { id: string; nom: string; actif: boolean; ordre: number; type: string; sens: string; direction: string | null; phases: ProcedurePhase[]; targetEntityId?: string | null; targetFromCourrier?: boolean; agentId?: string | null };
 
 export const PHASE_LABELS: Record<string, string> = {
   SECRETARIAT: 'Contrôle du secrétariat', ORIENTATION: 'Orientation du DG', INSTRUCTION: 'Instruction hiérarchique',
@@ -96,4 +96,46 @@ export function elapsedLabel(fromMs: number, toMs: number): string {
   const hours = Math.round(minutes / 60);
   if (hours < 48) return `${hours} h`;
   return `${Math.round(hours / 24)} j`;
+}
+
+/** Acteurs connus du courrier ; chaque nom est facultatif. */
+export type LifecycleActors = { secretariat?: string; dg?: string; unit?: string; agent?: string; orientedBy?: string };
+export type ProcedureDirectory = { entities: { id: string; nom: string }[]; agents: { id: string; name?: string; nom?: string }[] };
+
+/** Liste des unités et agents renvoyée avec les procédures (vide si absente). */
+export function parseDirectory(data: unknown): ProcedureDirectory {
+  const value = data && typeof data === 'object' && !Array.isArray(data) ? data as Partial<ProcedureDirectory> : {};
+  return { entities: Array.isArray(value.entities) ? value.entities : [], agents: Array.isArray(value.agents) ? value.agents : [] };
+}
+
+/** Dernier segment d'un chemin d'unité : « DG > DAF > Service X » → « Service X ». */
+export function unitName(path?: string | null): string | undefined {
+  const parts = (path || '').split(/\s*(?:>|›|\/|→)\s*/).map(part => part.trim()).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : undefined;
+}
+
+/** Acteur de chaque étape du cycle de vie. */
+export function stageActor(code: StageCode, actors: LifecycleActors): string | undefined {
+  switch (code) {
+    case 'ENREGISTRE': return actors.secretariat;
+    case 'ASSIGNE': return actors.unit ? (actors.orientedBy ? `${actors.unit} · par ${actors.orientedBy}` : actors.unit) : actors.orientedBy;
+    case 'EN_TRAITEMENT': return actors.agent || actors.unit;
+    case 'TRAITE': return actors.agent || actors.unit;
+    case 'ARCHIVE': return actors.secretariat ? `Secrétariat · ${actors.secretariat}` : undefined;
+  }
+}
+
+/** Acteur d'une phase de procédure : unité et agent paramétrés, sinon ceux du courrier. */
+export function phaseActor(code: string, procedure: { targetEntityId?: string | null; targetFromCourrier?: boolean; agentId?: string | null }, directory: ProcedureDirectory, actors: LifecycleActors): string | undefined {
+  const configuredUnit = !procedure.targetFromCourrier && procedure.targetEntityId ? directory.entities.find(e => e.id === procedure.targetEntityId)?.nom : undefined;
+  const unit = configuredUnit || actors.unit;
+  const configuredAgent = procedure.agentId ? directory.agents.find(a => a.id === procedure.agentId) : undefined;
+  const agent = configuredAgent?.name || configuredAgent?.nom || actors.agent;
+  switch (code) {
+    case 'SECRETARIAT': case 'CLOTURE': return actors.secretariat ? `Secrétariat · ${actors.secretariat}` : 'Secrétariat';
+    case 'ORIENTATION': return actors.dg ? `DG · ${actors.dg}` : 'Directeur général';
+    case 'INSTRUCTION': case 'VALIDATION': return unit;
+    case 'EXECUTION': return agent || unit;
+    default: return unit;
+  }
 }

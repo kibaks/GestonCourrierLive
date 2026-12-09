@@ -2,6 +2,7 @@ import {selectCourrierDocument} from '../utils/courrierDocument';
 import {courrierStatusLabel} from '../utils/courrierStatus';
 import CourrierWorkflowPanel from '../components/courriers/CourrierWorkflowPanel';
 import CourrierLifecycle from '../components/courriers/CourrierLifecycle';
+import { unitName } from '../utils/courrierLifecycle';
 import { UrgencyMeter } from '../components/courriers/CourrierQuickView';
 import { formatFieldValue as formatPreviewValue, isUrgencyField, urgencyGauge } from '../utils/courrierPreview';
 import { markCourrierRead } from '../services/courrierReadService';
@@ -2153,7 +2154,18 @@ const DetailCourrier: React.FC = () => {
         const raw = urgencyField ? ((courrier as unknown as Record<string, unknown>)[urgencyField.name] ?? extra?.[urgencyField.name]) : undefined;
         const gauge = urgencyField ? urgencyGauge(raw, urgencyField) : null;
         const urgency = gauge ? ({ low: 'BASSE', medium: 'NORMALE', high: 'HAUTE', critical: 'URGENTE' } as const)[gauge.tone] : (courrier.priorite as 'BASSE' | 'NORMALE' | 'HAUTE' | 'URGENTE') || 'NORMALE';
-        return <CourrierLifecycle courrier={courrier} urgency={urgency} canConfigure={hasRole(Role.SUPER_ADMIN)} />;
+        const nameOf = (uid?: string | null) => (uid ? userService.getUserById(String(uid))?.nom : undefined) || undefined;
+        const dgUser = userService.getUsersByRole(Role.DIRECTEUR_GENERAL)[0];
+        const lastAssignation = [...assignations].sort((a, b) => new Date(b.dateAssignation).getTime() - new Date(a.dateAssignation).getTime())[0];
+        const assignee = lastAssignation && String(lastAssignation.assigneA) !== String(dgUser?.id) ? nameOf(lastAssignation.assigneA) : undefined;
+        const actors = {
+          secretariat: nameOf(courrier.enregistrePar),
+          dg: dgUser?.nom,
+          unit: unitName(extra?.entiteDestinataireChemin as string) || (extra?.sousService as string) || courrier.service || courrier.direction || undefined,
+          agent: assignee,
+          orientedBy: lastAssignation ? nameOf(lastAssignation.assignePar) : undefined,
+        };
+        return <CourrierLifecycle courrier={courrier} urgency={urgency} canConfigure={hasRole(Role.SUPER_ADMIN)} actors={actors} />;
       })()}
 
       <details className="courrier-detail-metadata rounded-xl border border-slate-200 bg-white px-4 py-3">

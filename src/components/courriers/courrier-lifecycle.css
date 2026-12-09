@@ -56,3 +56,9 @@
   .clc-phase-deadline{grid-column:2/-1;text-align:left;font-size:11px}
 }
 @media(forced-colors:active){.clc-dot,.clc-phase-dot{border-color:CanvasText}}
+.clc-actor{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:600;color:#33507d}
+.clc-stages li.is-upcoming .clc-actor{color:#8a98ad;font-weight:500}
+.clc-phase-label{display:flex;flex-direction:column;gap:1px;min-width:0}
+.clc-phase-actor{font-size:11px;font-weight:500;color:#5d6f88;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clc-phases li.is-current .clc-phase-actor{color:#1e3a8a}
+@media(max-width:767px){.clc-actor{white-space:normal}}
