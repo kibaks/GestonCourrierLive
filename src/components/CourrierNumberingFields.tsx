@@ -1,3 +1,4 @@
+import { FEATURE_UNAVAILABLE } from '../utils/apiError';
 import React, { useEffect, useState } from 'react';
 import { numberingRequest, NumberingData } from '../services/numberingService';
 
@@ -21,6 +22,6 @@ export default function CourrierNumberingFields({ value, onChange, existing }: {
           <option value="">Registre central (si une règle le permet)</option>{data.entities.map(e => <option key={e.id} value={e.id}>{e.nom}{e.code ? ` — ${e.code}` : ''}</option>)}
         </select><span className="mt-1 block text-xs text-slate-500">Le numéro suit le paramétrage administrateur et sera attribué lors de l’enregistrement. Pour une saisie en liste, cette entité s’applique aux lignes du lot.</span>
       </label> : data && <p className="text-sm text-slate-500">N° administratif : en attente d’activation par l’administrateur.</p>}
-    {error && <p role="alert" className="text-sm text-red-700">Impossible de charger les règles : {error}</p>}
+    {error && error !== FEATURE_UNAVAILABLE && <p role="alert" className="text-sm text-red-700">Impossible de charger les règles : {error}</p>}
   </section>;
 }

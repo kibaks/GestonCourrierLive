@@ -139,3 +139,45 @@ export function phaseActor(code: string, procedure: { targetEntityId?: string | 
     default: return unit;
   }
 }
+
+/** Procédure par défaut ARMP : s'applique à tout courrier qu'aucune procédure plus précise ne couvre. */
+export const DEFAULT_PROCEDURE_ID = 'procedure-par-defaut-armp';
+export const DEFAULT_PROCEDURE_PHASES: { code: string; hours: number }[] = [
+  { code: 'SECRETARIAT', hours: 4 },
+  { code: 'ORIENTATION', hours: 24 },
+  { code: 'INSTRUCTION', hours: 48 },
+  { code: 'EXECUTION', hours: 72 },
+  { code: 'VALIDATION', hours: 24 },
+  { code: 'CLOTURE', hours: 8 },
+];
+
+/** Délais par urgence : basse ×2, normale ×1, haute ×½, urgente ×¼ (bornés à 15 min – 1 an). */
+export function urgencyBudgets(hours: number): Record<Urgency, number> {
+  const bounded = (h: number) => Math.max(0.25, Math.min(8760, h));
+  return { BASSE: bounded(hours * 2), NORMALE: bounded(hours), HAUTE: bounded(hours / 2), URGENTE: bounded(hours / 4) };
+}
+
+export function defaultProcedure(ordre = 999): ProcedureConfig {
+  return {
+    id: DEFAULT_PROCEDURE_ID, nom: 'Procédure par défaut ARMP', actif: true, ordre,
+    type: 'TOUS', sens: 'TOUS', direction: null, targetEntityId: '', targetFromCourrier: true, agentId: null,
+    phases: DEFAULT_PROCEDURE_PHASES.map(phase => ({ code: phase.code, label: '', hours: phase.hours, hoursByUrgency: urgencyBudgets(phase.hours) })),
+  };
+}
+
+/** Une procédure « par défaut » couvre tous les types, tous les sens et toutes les directions. */
+export function isCatchAll(p: { type: string; sens: string; direction: string | null }): boolean {
+  return p.type === 'TOUS' && p.sens === 'TOUS' && !p.direction;
+}
+
+/** Réponse de /api/parametres/procedures ramenée au format attendu, même si le serveur renvoie une simple liste. */
+export function normalizeProcedureSettings<T>(data: unknown): { version: string | null; procedures: T[]; entities: { id: string; nom: string; type: string; parent_id: string | null }[]; agents: { id: string; name: string; entite_id: string }[] } {
+  if (Array.isArray(data)) return { version: null, procedures: data as T[], entities: [], agents: [] };
+  const value = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  return {
+    version: typeof value.version === 'string' ? value.version : null,
+    procedures: Array.isArray(value.procedures) ? value.procedures as T[] : [],
+    entities: Array.isArray(value.entities) ? value.entities as never[] : [],
+    agents: Array.isArray(value.agents) ? value.agents as never[] : [],
+  };
+}

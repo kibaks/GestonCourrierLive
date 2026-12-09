@@ -77,3 +77,21 @@ test('acteurs des étapes et des phases', () => {
   assert.equal(phaseActor('ORIENTATION', {}, directory, {}), 'Directeur général');
   assert.equal(phaseActor('SECRETARIAT', {}, directory, actors), 'Secrétariat · Awa');
 });
+
+import { defaultProcedure, isCatchAll, normalizeProcedureSettings } from '../src/utils/courrierLifecycle.ts';
+
+test('procédure par défaut : couvre tout, cède la place aux procédures précises', () => {
+  const fallback = defaultProcedure();
+  assert.equal(isCatchAll(fallback), true);
+  assert.equal(fallback.phases.length, 6);
+  assert.equal(fallback.phases[0].hoursByUrgency?.URGENTE, 1);
+  const specific = { ...fallback, id: 'dg', nom: 'DG', ordre: 1, sens: 'ENTRANT', direction: 'Direction Générale' };
+  assert.equal(matchProcedure([fallback, specific], { type: 'EXTERNE', sens: 'ENTRANT', direction: 'Direction Générale' })?.id, 'dg');
+  assert.equal(matchProcedure([fallback, specific], { type: 'INTERNE', sens: 'SORTANT' })?.id, fallback.id);
+});
+
+test('réglages des procédures : liste simple ou objet complet', () => {
+  assert.deepEqual(normalizeProcedureSettings([]), { version: null, procedures: [], entities: [], agents: [] });
+  assert.equal(normalizeProcedureSettings({ version: 'v1', procedures: [{}], entities: [{}] }).entities.length, 1);
+  assert.deepEqual(normalizeProcedureSettings(null).procedures, []);
+});

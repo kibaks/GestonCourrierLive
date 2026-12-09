@@ -62,3 +62,5 @@
 .clc-phase-actor{font-size:11px;font-weight:500;color:#5d6f88;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .clc-phases li.is-current .clc-phase-actor{color:#1e3a8a}
 @media(max-width:767px){.clc-actor{white-space:normal}}
+.clc-template{font-style:normal;font-size:11px;color:#8a6a1f;background:#fff5dc;border-radius:999px;padding:1px 8px}
+.clc-template a{color:#1d4ed8;font-weight:600}

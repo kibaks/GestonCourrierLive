@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { getAuthToken, getBaseUrl } from '../../services/laravelApiService';
-import { elapsedLabel, hoursLabel, lifecycleStages, matchProcedure, parseDirectory, parseProcedures, phaseActor, procedurePlan, stageActor, stageIndex, type LifecycleActors, type ProcedureConfig, type ProcedureDirectory, type Urgency } from '../../utils/courrierLifecycle';
+import { defaultProcedure, elapsedLabel, hoursLabel, lifecycleStages, matchProcedure, parseDirectory, parseProcedures, phaseActor, procedurePlan, stageActor, stageIndex, type LifecycleActors, type ProcedureConfig, type ProcedureDirectory, type Urgency } from '../../utils/courrierLifecycle';
 import { formatDate } from '../../utils/courrierPreview';
 import './courrier-lifecycle.css';
 
@@ -22,12 +22,12 @@ export default function CourrierLifecycle({ courrier, urgency, canConfigure, act
     const controller = new AbortController();
     fetch(`${getBaseUrl()}/api/parametres/procedures`, { signal: controller.signal, headers: { Accept: 'application/json', Authorization: `Bearer ${getAuthToken() || ''}` } })
       .then(async response => {
-        if (!response.ok) return; // procédures non accessibles (droits ou serveur) : le cycle s'affiche sans échéance
+        if (!response.ok) { setProcedures([]); return; } // procédures non accessibles : le modèle par défaut s'applique
         const json = await response.json().catch(() => null);
         setProcedures(parseProcedures(json?.data));
         setDirectory(parseDirectory(json?.data));
       })
-      .catch(() => undefined);
+      .catch(error => { if (error?.name !== 'AbortError') setProcedures([]); });
     return () => controller.abort();
   }, []);
 
@@ -39,7 +39,10 @@ export default function CourrierLifecycle({ courrier, urgency, canConfigure, act
   const startRaw = courrier.dateEnregistrement || courrier.createdAt;
   const start = startRaw ? new Date(startRaw) : null;
   const startOk = !!start && !Number.isNaN(start.getTime());
-  const procedure = useMemo(() => procedures ? matchProcedure(procedures, { type: courrier.type, sens, direction: courrier.direction }) : null, [procedures, courrier.type, sens, courrier.direction]);
+  const configured = useMemo(() => procedures ? matchProcedure(procedures, { type: courrier.type, sens, direction: courrier.direction }) : null, [procedures, courrier.type, sens, courrier.direction]);
+  // Sans procédure paramétrée applicable, le modèle par défaut ARMP s'applique : le courrier a toujours un parcours et une échéance.
+  const procedure = configured ?? (procedures ? defaultProcedure() : null);
+  const usesTemplate = !!procedure && !configured;
   const plan = procedure && startOk ? procedurePlan(procedure, urgency, start!, courrier.statut) : null;
   const now = Date.now();
 
@@ -83,7 +86,7 @@ export default function CourrierLifecycle({ courrier, urgency, canConfigure, act
       {plan && procedure ? (
         <div className="clc-procedure">
           <div className="clc-procedure-head">
-            <p><span>Procédure appliquée</span><strong>{procedure.nom}</strong></p>
+            <p><span>Procédure appliquée</span><strong>{procedure.nom}</strong>{usesTemplate && <em className="clc-template">modèle standard{canConfigure ? <> · <a href="/parametres?onglet=procedures">paramétrer</a></> : null}</em>}</p>
             <p className="clc-procedure-total">Délai prévu <strong>{hoursLabel(plan.totalHours)}</strong> · {URGENCY_LABEL[urgency]} · fin prévue le {formatDate(plan.dueAt, true)}</p>
           </div>
           <ol className="clc-phases">
