@@ -1,6 +1,8 @@
 import {courrierStatusLabel, courrierCycleStatuses, matchesCourrierStatus, canOrientListedCourrier} from '../utils/courrierStatus';
 import CourrierDrawer from '../components/courriers/CourrierDrawer';
 import CourrierQuickView, { UrgencyMeter } from '../components/courriers/CourrierQuickView';
+import CourrierInboxTabs from '../components/courriers/CourrierInboxTabs';
+import { countInboxTabs, isInboxTab, matchesInboxTab, type InboxTab } from '../utils/courrierInboxTabs';
 import { formatFieldValue as formatPreviewValue, isUrgencyField, urgencyGauge } from '../utils/courrierPreview';
 import { markCourrierRead, COURRIER_READ_EVENT } from '../services/courrierReadService';
 import CourrierSummary, { CourrierCorrespondents } from '../components/courriers/CourrierSummary';
@@ -612,7 +614,8 @@ const ListeCourriers: React.FC = () => {
     [courrierFolders]
   );
 
-  const filteredCourriers = useMemo(() => applyFilters(), [
+  // Courriers après les filtres ; l'onglet actif (Tous, Urgents…) s'applique ensuite, plus bas.
+  const baseFilteredCourriers = useMemo(() => applyFilters(), [
     filters.statut,
     filters.type,
     filters.sens,
@@ -1003,6 +1006,32 @@ const ListeCourriers: React.FC = () => {
     if (['urgente', 'urgence', 'urgent', 'critique', 'very high'].includes(str)) return Priorite.URGENTE;
     return null;
   };
+
+  // Onglets façon Gmail : l'onglet choisi est gardé dans l'adresse (?onglet=urgents).
+  const [inboxTab, setInboxTabState] = useState<InboxTab>(() => {
+    const fromUrl = searchParams.get('onglet');
+    return isInboxTab(fromUrl) ? fromUrl : 'tous';
+  });
+  const setInboxTab = useCallback((tab: InboxTab) => {
+    setInboxTabState(tab);
+    setSelectedCourriers(new Set());
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      if (tab === 'tous') next.delete('onglet'); else next.set('onglet', tab);
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+  const isCourrierUrgent = (c: Courrier) => {
+    const p = mapToPriorite(getDynamicPriorityValue(c)) || c.priorite;
+    return p === Priorite.URGENTE || p === Priorite.HAUTE;
+  };
+  const inboxCounts = useMemo(() => countInboxTabs(baseFilteredCourriers, isCourrierUrgent),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [baseFilteredCourriers, formConfig]);
+  const filteredCourriers = useMemo(
+    () => inboxTab === 'tous' ? baseFilteredCourriers : baseFilteredCourriers.filter(c => matchesInboxTab(c, inboxTab, isCourrierUrgent(c))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [baseFilteredCourriers, inboxTab, formConfig]);
 
   const getPrioriteLabel = (priorite: Priorite | string | null | undefined): string => {
     if (!priorite) return 'Priorité inconnue';
@@ -1754,7 +1783,7 @@ const ListeCourriers: React.FC = () => {
   const activePage = Math.min(currentPage, pageCount);
   const pageStart = (activePage - 1) * itemsPerPage;
   const currentCourriers = filteredCourriers.slice(pageStart, pageStart + itemsPerPage);
-  useEffect(() => { setCurrentPage(1); }, [filters, debouncedSearch, itemsPerPage, folderViewMode, groupBy, sortOrder]);
+  useEffect(() => { setCurrentPage(1); }, [filters, debouncedSearch, itemsPerPage, folderViewMode, groupBy, sortOrder, inboxTab]);
   useEffect(() => { if (currentPage > pageCount) setCurrentPage(pageCount); }, [currentPage, pageCount]);
   const changePage = (page: number) => {
     setCurrentPage(Math.max(1, Math.min(pageCount, page)));
@@ -9491,6 +9520,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
 
       {/* Tableau liste des courriers — présentation améliorée */}
       <div ref={courrierListRef} className="bg-white rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-200/80 overflow-hidden">
+        <CourrierInboxTabs value={inboxTab} counts={inboxCounts} onChange={setInboxTab} />
         {(user?.role === Role.SECRETAIRE || user?.role === Role.SUPER_ADMIN) && selectedCourriers.size === 0 && <details className="courrier-help"><summary><FontAwesomeIcon icon={faInfoCircle}/> Comment orienter un courrier ?</summary><p>Cochez les courriers concernés pour afficher les actions groupées, ou ouvrez le menu ⋮ d’une ligne pour orienter un courrier.</p><p>Les actions proposées dépendent de votre rôle et de votre direction.</p></details>}
         {/* Popout de chargement pour les opérations CRUD */}
         {(loadingOperations.insert || loadingOperations.delete || loadingOperations.update) && (
