@@ -1,4 +1,5 @@
 import { getAuthToken, getBaseUrl, apiFetch } from './laravelApiService';
+import { apiErrorMessage, readJson } from '../utils/apiError';
 import { Utilisateur } from '../types';
 export type Channels = { app: boolean; email: boolean; sms: boolean; whatsapp: boolean };
 export interface Profile extends Utilisateur {
@@ -21,7 +22,7 @@ export async function profileRequest<T>(path: string, body?: unknown, method = '
     headers: { Accept: 'application/json', ...(!multipart ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${getAuthToken() || ''}` },
     body: body === undefined ? undefined : multipart ? body : JSON.stringify(body),
   });
-  const json = await response.json();
-  if (!response.ok) throw new Error(json.errors ? Object.values(json.errors).flat().join('\n') : json.message || 'Opération impossible.');
+  const json = await readJson(response);
+  if (!response.ok) throw new Error(apiErrorMessage(response.status, json, '\n'));
   return (json.data ?? json) as T;
 }

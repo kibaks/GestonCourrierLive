@@ -1,4 +1,5 @@
 import { getAuthToken, getBaseUrl } from './laravelApiService';
+import { apiErrorMessage, readJson } from '../utils/apiError';
 
 export interface NumberingRule {
   id: string; name: string; scopeType: string; entityId: string | null;
@@ -21,7 +22,7 @@ export async function numberingRequest<T>(path: string, body?: unknown, method =
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken() || ''}` },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const json = await response.json();
-  if (!response.ok) throw new Error(json.errors ? Object.values(json.errors).flat().join('\n') : json.message || 'Opération impossible.');
+  const json = await readJson(response);
+  if (!response.ok) throw new Error(apiErrorMessage(response.status, json, '\n'));
   return json.data as T;
 }
