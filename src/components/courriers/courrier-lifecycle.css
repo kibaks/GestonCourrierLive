@@ -18,7 +18,7 @@
 .clc-dot{position:relative;z-index:1;width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;background:#fff;border:2px solid #cfd9ea;color:#7d8ca3}
 .clc-stages li.is-done .clc-dot{background:#2563eb;border-color:#2563eb;color:#fff}
 .clc-stages li.is-current .clc-dot{border-color:#2563eb;color:#1d4ed8;box-shadow:0 0 0 5px #dbe7ff}
-.clc-stage-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.clc-stage-text{display:flex;flex-direction:column;gap:2px;min-width:0;width:100%}
 .clc-stage-text strong{font-size:12px;font-weight:700;color:#7d8ca3}
 .clc-stages li.is-done .clc-stage-text strong{color:#22395e}
 .clc-stages li.is-current .clc-stage-text strong{color:#1d4ed8}
