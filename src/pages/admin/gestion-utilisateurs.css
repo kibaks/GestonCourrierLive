@@ -246,6 +246,8 @@ button.emp-kpi.is-active { border-color: var(--brand); box-shadow: 0 0 0 1px var
 .emp-hover-action { opacity: 0; }
 .emp-table tbody tr:hover .emp-hover-action, .emp-hover-action:focus-visible { opacity: 1; }
 .emp-inline-role { display: none; margin-top: 4px; }
+/* Sur téléphone, la colonne « Réponse aux tâches » est masquée : la barre passe sous le nom. */
+.emp-inline-perf { display: none; margin-top: 6px; width: 100%; max-width: 220px; }
 .emp-assign { display: flex; flex-direction: column; min-width: 0; max-width: 300px; font-size: 13.5px; }
 .emp-assign > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .emp-assign > span:first-child { font-weight: 550; color: var(--ink-2); }
@@ -632,6 +634,7 @@ button.emp-kpi.is-active { border-color: var(--brand); box-shadow: 0 0 0 1px var
   .emp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .emp-kpis > :first-child { grid-column: 1 / -1; }
   .emp-col-suivi { display: none; }
+  .emp-inline-perf { display: block; }
   .emp-toolbar { padding: 12px; }
   .ui-search { max-width: none; flex-basis: 100%; }
   .emp-toolbar { display: grid; grid-template-columns: auto minmax(0, 1fr); }

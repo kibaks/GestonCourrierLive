@@ -1332,6 +1332,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
                               <button type="button" className="ui-person-name" onClick={(e) => { e.stopPropagation(); openResume(u); }}>{u.nom}</button>
                               <span className="ui-person-sub">{u.email}</span>
                               <span className="emp-inline-role">{renderRoleBadge(u.role)}</span>
+                              {progressAvailable && <span className="emp-inline-perf"><PerfBar perf={perfByUser.get(u.id)} name={u.nom} compact /></span>}
                             </div>
                             {u.estSecrétaireDG && <span className="ui-badge ui-badge--accent emp-hide-sm">Secrétaire du DG</span>}
                           </div>
