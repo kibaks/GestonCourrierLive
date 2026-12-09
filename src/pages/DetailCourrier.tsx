@@ -1258,20 +1258,24 @@ const DetailCourrier: React.FC = () => {
     setAnnTarget(''); // P10 : la cible ne survit pas à la session de visionneuse
   };
 
-  // P8 — Accès direct : arrivée via ?vue=annotations (clic sur le courrier dans
-  // la liste) → ouverture automatique de la visionneuse sur le 1er fichier
-  // PDF/image. Non-DG : lecture seule (canAnnotate = false). Sans fichier :
-  // on reste sur le détail (aucun effet de bord).
-  const autoAnnotOpenedRef = React.useRef(false);
+  const autoAnnotatedRef = React.useRef<string | null>(null);
   useEffect(() => {
-    if (autoAnnotOpenedRef.current) return;
-    if (searchParams.get('vue') !== 'annotations') return;
-    const first = selectCourrierDocument(dossiersFichiers);
-    if (first) {
-      autoAnnotOpenedRef.current = true;
-      void openDocumentAnnotator(first, 1);
+    if (searchParams.get('vue') !== 'annotations' || !id) {
+      autoAnnotatedRef.current = null;
+      return;
     }
-  }, [dossiersFichiers, searchParams]);
+    const requestedFile = searchParams.get('fichier');
+    const key = `${id}:${requestedFile ?? ''}`;
+    if (autoAnnotatedRef.current === key) return;
+    const candidates = requestedFile
+      ? dossiersFichiers.filter(item => item.type !== 'fichier' || item.id === requestedFile)
+      : dossiersFichiers;
+    const file = selectCourrierDocument(candidates);
+    if (file) {
+      autoAnnotatedRef.current = key;
+      void openDocumentAnnotator(file);
+    }
+  }, [dossiersFichiers, id, searchParams]);
 
   const handleAnnotatorCreated = (created: Annotation) => {
     // Ajout optimiste + rechargement (la Timeline se reconstruit via l'effet sur `annotations`)
