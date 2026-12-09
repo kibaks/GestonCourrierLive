@@ -69,7 +69,10 @@ export function parseTask(raw: Record<string, unknown>, now = Date.now()): PerfT
   const statut = (str(raw.statut).toUpperCase() || 'EN_ATTENTE') as TaskStatus;
   const start = date(pick(raw, 'dateDebut', 'date_debut')) ?? date(pick(raw, 'createdAt', 'created_at'));
   const dateFin = date(pick(raw, 'dateFin', 'date_fin'));
-  const responses = Array.isArray(raw.responses) ? (raw.responses as Record<string, unknown>[]) : [];
+  // L'API peut renvoyer responses à null, ou des entrées nulles dans le tableau : on les ignore.
+  const responses = (Array.isArray(raw.responses) ? raw.responses : []).filter(
+    (r): r is Record<string, unknown> => r !== null && typeof r === 'object',
+  );
   const own = responses
     .filter((r) => str(pick(r, 'auteurId', 'auteur_id')) === assigneA)
     .map((r) => ({ at: date(pick(r, 'createdAt', 'created_at')), decision: str(r.decision) || undefined }))

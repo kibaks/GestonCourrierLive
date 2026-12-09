@@ -62,3 +62,11 @@ test('trend compares each person over the current window with the previous one',
   const t = trendByPerson(tasks, 3, now).get('u1')!;
   assert.deepEqual(t, { current: 100, previous: 50, delta: 50, currentCount: 2 });
 });
+
+test('null responses (or null entries in responses) do not break parsing', () => {
+  const t = parseTask(raw({ assigne_a: 'u1', statut: 'EN_COURS', responses: [null, { auteurId: 'u1', createdAt: '2026-12-01T10:00:00Z' }] }), NOW)!;
+  assert.equal(t.responsesCount, 1);
+  assert.equal(t.answered, true);
+  const none = parseTask(raw({ assigne_a: 'u1', statut: 'EN_ATTENTE', responses: null }), NOW)!;
+  assert.equal(none.responsesCount, 0);
+});
