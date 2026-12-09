@@ -1,45 +1,74 @@
-import React, { useState, useEffect } from 'react';
-import ReactDOM from 'react-dom';
+import React, { useState, useEffect, useId } from 'react';
 import ExcelJS from 'exceljs';
 import { adminService } from '../../services/adminService';
 import { userService } from '../../services/userService';
 import { laravelApiService } from '../../services/laravelApiService';
 import { entiteOrganisationnelleService } from '../../services/entiteOrganisationnelleService';
 import { useAuth } from '../../context/AuthContext';
+import AccessibleDialog from '../../components/ui/AccessibleDialog';
+import ImportEmployesDialog from './ImportEmployesDialog';
+import { organisationProgressService, DOSSIER_STATE_LABELS, PersonProgress, PersonDossiers } from '../../services/organisationProgressService';
+import './gestion-utilisateurs.css';
 import { Utilisateur, Role, EntiteOrganisationnelle } from '../../types';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { 
-  faEllipsisV, 
+import {  
   faEdit, 
   faTrash, 
   faChevronLeft, 
   faChevronRight, 
-  faSearch, 
-  faFilter, 
+  faSearch,  
   faTimes,
   faUser,
   faBriefcase,
   faCheck,
-  faEnvelope,
-  faBuilding,
   faUsers,
   faShieldAlt,
   faFileExport,
   faUserPlus,
-  faCircleCheck,
   faCircleXmark,
-  faStar,
   faArrowRight,
-  faUserGear,
   faToggleOn,
   faToggleOff,
   faInfoCircle,
-  faSpinner
+  faSpinner,
+  faChartLine,
+  faTriangleExclamation,
+  faFlask,
+  faFileImport,
+  faTableList,
+  faGrip
 } from '@fortawesome/free-solid-svg-icons';
 
-// Portail pour que le modal couvre tout l'écran (au niveau de <body>)
-const UsersPortal: React.FC<{ children: React.ReactNode }> = ({ children }) =>
-  ReactDOM.createPortal(children, document.body);
+/** Libellés et descriptions des rôles (affichage uniquement : les valeurs envoyées à l'API restent les codes). */
+const ROLE_META: Record<Role, { label: string; description: string }> = {
+  [Role.SUPER_ADMIN]: { label: 'Super administrateur', description: 'Administre la plateforme : comptes, rôles et paramétrage.' },
+  [Role.SECRETAIRE]: { label: 'Secrétaire', description: 'Enregistre les courriers et tient le registre.' },
+  [Role.DIRECTEUR_GENERAL]: { label: 'Directeur général', description: 'Reçoit les courriers orientés vers lui et décide de leur suite.' },
+  [Role.DIRECTEUR]: { label: 'Directeur', description: 'Traite et répartit les courriers orientés vers sa direction.' },
+  [Role.CHEF_SERVICE]: { label: 'Chef de service', description: 'Suit et répartit les courriers de son service.' },
+  [Role.AGENT]: { label: 'Agent', description: 'Traite les courriers et dossiers qui lui sont confiés.' },
+};
+const roleLabel = (role: Role) => ROLE_META[role]?.label ?? String(role).replace(/_/g, ' ');
+const ROLE_LABELS = Object.fromEntries(Object.entries(ROLE_META).map(([k, v]) => [k, v.label])) as Record<Role, string>;
+const ROLE_ORDER: Role[] = [Role.SUPER_ADMIN, Role.DIRECTEUR_GENERAL, Role.SECRETAIRE, Role.DIRECTEUR, Role.CHEF_SERVICE, Role.AGENT];
+type ViewMode = 'list' | 'cards';
+type SortKey = 'nom-asc' | 'nom-desc' | 'recent' | 'role' | 'perf-desc' | 'perf-asc' | 'alertes';
+const PREFS_KEY = 'armp.employes.affichage';
+const readPrefs = (): { view: ViewMode; perPage: number; sort: SortKey } => {
+  const fallback = { view: 'list' as ViewMode, perPage: 10, sort: 'nom-asc' as SortKey };
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    return {
+      view: raw.view === 'cards' ? 'cards' : 'list',
+      perPage: [10, 25, 50, 100].includes(raw.perPage) ? raw.perPage : fallback.perPage,
+      sort: ['nom-asc', 'nom-desc', 'recent', 'role', 'perf-desc', 'perf-asc', 'alertes'].includes(raw.sort) ? raw.sort : fallback.sort,
+    };
+  } catch {
+    return fallback;
+  }
+};
+const initials = (nom: string) =>
+  nom.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join('') || '?';
 
 // Définition des étapes du formulaire
 const formSteps = [
@@ -81,7 +110,11 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
   const [showResumeModal, setShowResumeModal] = useState(false);
   const [selectedUserForResume, setSelectedUserForResume] = useState<Utilisateur | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage] = useState(10);
+  const [prefs] = useState(readPrefs);
+  const [itemsPerPage, setItemsPerPage] = useState(prefs.perPage);
+  const [viewMode, setViewMode] = useState<ViewMode>(prefs.view);
+  const [sortBy, setSortBy] = useState<SortKey>(prefs.sort);
+  const [showImport, setShowImport] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterRole, setFilterRole] = useState<Role | ''>('');
   const [filterStatut, setFilterStatut] = useState<'all' | 'actif' | 'inactif'>('all');
@@ -94,9 +127,33 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
   const [showBulkRoleModal, setShowBulkRoleModal] = useState(false);
   const [bulkNewRole, setBulkNewRole] = useState<Role | ''>('');
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
+  const [generateAck, setGenerateAck] = useState(false);
+  // Suivi de la performance (lecture seule, même source que l'organigramme)
+  const [progressByUser, setProgressByUser] = useState<Map<string, PersonProgress>>(new Map());
+  const [progressState, setProgressState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [filterSuivi, setFilterSuivi] = useState<'all' | 'alert' | 'none'>('all');
+  const [personDossiers, setPersonDossiers] = useState<PersonDossiers | null>(null);
+  const [dossiersPage, setDossiersPage] = useState(1);
+  const [dossiersError, setDossiersError] = useState('');
 
   useEffect(() => {
     loadUsers();
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || !laravelApiService.isConfigured()) return;
+    const controller = new AbortController();
+    setProgressState('loading');
+    organisationProgressService
+      .getSummary(controller.signal)
+      .then((summary) => {
+        setProgressByUser(new Map((summary?.people || []).map((p) => [p.userId, p])));
+        setProgressState('ready');
+      })
+      .catch((e) => {
+        if ((e as Error).name !== 'AbortError') setProgressState('error');
+      });
+    return () => controller.abort();
   }, [user]);
 
   const loadUsers = async () => {
@@ -142,7 +199,16 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
         { header: 'Direction', key: 'direction', width: 25 },
         { header: 'Service', key: 'service', width: 25 },
         { header: 'Statut', key: 'statut', width: 15 },
-        { header: 'Date de création', key: 'dateCreation', width: 22 }
+        { header: 'Date de création', key: 'dateCreation', width: 22 },
+        ...(progressState === 'ready'
+          ? [
+              { header: 'Dossiers confiés', key: 'suiviConfies', width: 16 },
+              { header: 'Dossiers traités', key: 'suiviTraites', width: 16 },
+              { header: 'En retard', key: 'suiviRetard', width: 12 },
+              { header: 'Bloqués', key: 'suiviBloques', width: 12 },
+              { header: 'Taux de traitement (%)', key: 'suiviTaux', width: 22 }
+            ]
+          : [])
       ];
 
       users.forEach((u) => {
@@ -155,7 +221,16 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
           statut: u.actif ? 'Actif' : 'Inactif',
           dateCreation: u.dateCreation
             ? new Date(u.dateCreation).toLocaleString()
-            : ''
+            : '',
+          ...(progressState === 'ready'
+            ? {
+                suiviConfies: progressByUser.get(u.id)?.assigned ?? 0,
+                suiviTraites: progressByUser.get(u.id)?.processed ?? 0,
+                suiviRetard: progressByUser.get(u.id)?.late ?? 0,
+                suiviBloques: progressByUser.get(u.id)?.blocked ?? 0,
+                suiviTaux: progressByUser.get(u.id)?.performance ?? ''
+              }
+            : {})
         });
       });
 
@@ -245,16 +320,19 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
     setShowForm(true);
   };
 
-  const handleDelete = async (id: string) => {
-    if (window.confirm('Êtes-vous sûr de vouloir supprimer cet utilisateur ?')) {
+  const handleDelete = async (id: string, nom?: string): Promise<boolean> => {
+    const cible = nom ? `le compte de ${nom}` : 'ce compte';
+    if (window.confirm(`Supprimer définitivement ${cible} ? Cette action est irréversible.`)) {
       try {
         await adminService.deleteUser(id);
         await loadUsers();
         setSelectedUsers(new Set());
+        return true;
       } catch (e) {
         alert((e as Error)?.message || 'Erreur lors de la suppression');
       }
     }
+    return false;
   };
 
   const handleToggleActive = async (id: string, currentStatus: boolean) => {
@@ -327,7 +405,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
         try {
           await adminService.updateUser(u.id, { actif });
           done++;
-        } catch (_) {}
+        } catch (_) { /* compte ignoré : on continue avec les suivants */ }
       }
       setSelectedUsers(new Set());
       await loadUsers();
@@ -376,11 +454,34 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
       (filterStatut === 'actif' && user.actif) ||
       (filterStatut === 'inactif' && !user.actif);
     const matchesDirection = filterDirection === '' || user.direction === filterDirection;
+    const suivi = progressByUser.get(user.id);
+    const matchesSuivi = filterSuivi === 'all' ||
+      (filterSuivi === 'alert' && !!suivi && (suivi.late > 0 || suivi.blocked > 0)) ||
+      (filterSuivi === 'none' && (!suivi || suivi.assigned === 0));
 
-    return matchesSearch && matchesRole && matchesStatut && matchesDirection;
+    return matchesSearch && matchesRole && matchesStatut && matchesDirection && matchesSuivi;
   });
 
   // Pagination
+  const collator = new Intl.Collator('fr', { sensitivity: 'base' });
+  const perf = (id: string) => progressByUser.get(id)?.performance ?? -1;
+  const alerts = (id: string) => { const p = progressByUser.get(id); return p ? p.late + p.blocked : 0; };
+  filteredUsers.sort((a, b) => {
+    switch (sortBy) {
+      case 'nom-desc': return collator.compare(b.nom, a.nom);
+      case 'recent': return new Date(b.dateCreation || 0).getTime() - new Date(a.dateCreation || 0).getTime();
+      case 'role': return ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || collator.compare(a.nom, b.nom);
+      case 'perf-desc': return perf(b.id) - perf(a.id) || collator.compare(a.nom, b.nom);
+      case 'perf-asc': return (perf(a.id) < 0 ? 101 : perf(a.id)) - (perf(b.id) < 0 ? 101 : perf(b.id)) || collator.compare(a.nom, b.nom);
+      case 'alertes': return alerts(b.id) - alerts(a.id) || collator.compare(a.nom, b.nom);
+      default: return collator.compare(a.nom, b.nom);
+    }
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify({ view: viewMode, perPage: itemsPerPage, sort: sortBy })); } catch { /* stockage indisponible */ }
+  }, [viewMode, itemsPerPage, sortBy]);
+
   const totalPages = Math.ceil(filteredUsers.length / itemsPerPage);
   const startIndex = (currentPage - 1) * itemsPerPage;
   const endIndex = startIndex + itemsPerPage;
@@ -392,7 +493,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, filterRole, filterStatut, filterDirection]);
+  }, [searchTerm, filterRole, filterStatut, filterDirection, filterSuivi, sortBy, itemsPerPage]);
 
   const uniqueDirections = Array.from(new Set(users.map(u => u.direction).filter(Boolean))) as string[];
 
@@ -400,445 +501,430 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
   const activeUsers = users.filter(u => u.actif).length;
   const inactiveUsers = users.filter(u => !u.actif).length;
 
-  // Couleurs pour les rôles
   /** Un seul Directeur général autorisé : on masque le rôle DG en création si un DG existe, et en édition sauf pour l'utilisateur DG actuel. */
   const existingDG = users.find(u => u.role === Role.DIRECTEUR_GENERAL);
   const canChooseDirecteurGeneral = !existingDG || (editingUser?.id === existingDG.id);
 
-  const getRoleColor = (role: Role) => {
-    switch (role) {
-      case Role.SUPER_ADMIN:
-        return 'from-purple-500 to-violet-600';
-      case Role.DIRECTEUR_GENERAL:
-        return 'from-blue-500 to-cyan-500';
-      case Role.DIRECTEUR:
-        return 'from-emerald-500 to-teal-500';
-      case Role.CHEF_SERVICE:
-        return 'from-amber-500 to-orange-500';
-      default:
-        return 'from-slate-400 to-gray-500';
-    }
+  const uid = useId();
+  const noun = employeeDirectory ? 'employé' : 'utilisateur';
+  const Noun = employeeDirectory ? 'Employé' : 'Utilisateur';
+  const plural = (n: number, word: string) => `${word}${n > 1 ? 's' : ''}`;
+  const emailInvalid = !!formData.email && !formData.email.includes('@');
+  const progressAvailable = progressState === 'ready';
+  const pageIds = paginatedUsers.map((u) => u.id);
+  const selectedOnPage = pageIds.filter((id) => selectedUsers.has(id)).length;
+  const hasActiveFilters = !!(searchTerm || filterRole || filterStatut !== 'all' || filterDirection || filterSuivi !== 'all');
+
+  const openResume = (u: Utilisateur) => {
+    setSelectedUserForResume(u);
+    setShowResumeModal(true);
+  };
+  const closeResume = () => {
+    setShowResumeModal(false);
+    setSelectedUserForResume(null);
+  };
+  const closeGenerate = () => {
+    if (generating) return;
+    setShowGenerateModal(false);
+    setGenerateAck(false);
+  };
+  const closeBulkRole = () => {
+    setShowBulkRoleModal(false);
+    setBulkNewRole('');
   };
 
-  const getRoleBadgeStyle = (role: Role) => {
-    switch (role) {
-      case Role.SUPER_ADMIN:
-        return 'bg-purple-100 text-purple-700 border-purple-200';
-      case Role.DIRECTEUR_GENERAL:
-        return 'bg-blue-100 text-blue-700 border-blue-200';
-      case Role.DIRECTEUR:
-        return 'bg-emerald-100 text-emerald-700 border-emerald-200';
-      case Role.CHEF_SERVICE:
-        return 'bg-amber-100 text-amber-700 border-amber-200';
-      default:
-        return 'bg-slate-100 text-slate-700 border-slate-200';
+  // Dossiers de la personne ouverte dans la fiche (suivi de la performance)
+  const resumeUserId = showResumeModal ? selectedUserForResume?.id : undefined;
+  useEffect(() => {
+    setDossiersPage(1);
+  }, [resumeUserId]);
+  useEffect(() => {
+    if (!resumeUserId || !laravelApiService.isConfigured()) {
+      setPersonDossiers(null);
+      return;
     }
+    const controller = new AbortController();
+    setPersonDossiers(null);
+    setDossiersError('');
+    organisationProgressService
+      .getPersonDossiers(resumeUserId, dossiersPage, controller.signal)
+      .then(setPersonDossiers)
+      .catch((e) => {
+        if ((e as Error).name !== 'AbortError') setDossiersError((e as Error).message);
+      });
+    return () => controller.abort();
+  }, [resumeUserId, dossiersPage]);
+
+  const formatDate = (value?: string | Date) => {
+    if (!value) return '—';
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
   };
+
+  const renderRoleBadge = (role: Role) => (
+    <span className="staff-role" data-role={role}>{roleLabel(role)}</span>
+  );
+
+  const renderStatus = (actif: boolean) => (
+    <span className={`staff-status ${actif ? 'is-active' : ''}`}>
+      <span className={`staff-dot ${actif ? 'staff-dot--active' : ''}`} aria-hidden="true" />
+      {actif ? 'Actif' : 'Inactif'}
+    </span>
+  );
+
+  const renderSuivi = (userId: string) => {
+    if (!progressAvailable) {
+      return <span className="staff-empty-value">{progressState === 'loading' ? 'Chargement…' : '—'}</span>;
+    }
+    const p = progressByUser.get(userId);
+    if (!p || p.assigned === 0) return <span className="staff-empty-value">Aucun dossier confié</span>;
+    return (
+      <div className="staff-suivi">
+        <div className="staff-suivi-head">
+          <strong>{p.performance != null ? `${p.performance} %` : '—'}</strong>
+          <span>{p.processed}/{p.assigned} traités</span>
+        </div>
+        <progress value={p.performance || 0} max={100} aria-label={`Taux de traitement : ${p.performance ?? 0} %`} />
+        {(p.late > 0 || p.blocked > 0) && (
+          <div className="staff-meta">
+            {p.late > 0 && <span className="staff-alert staff-alert--late">{p.late} en retard</span>}
+            {p.blocked > 0 && <span className="staff-alert staff-alert--blocked">{p.blocked} {plural(p.blocked, 'bloqué')}</span>}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const stepFooter = (
+    <>
+      <button
+        type="button"
+        onClick={currentStep === 1 ? resetForm : prevStep}
+        className="workspace-button secondary"
+      >
+        <FontAwesomeIcon icon={faChevronLeft} aria-hidden="true" />
+        {currentStep === 1 ? 'Annuler' : 'Précédent'}
+      </button>
+      <div className="workspace-actions">
+        {currentStep < formSteps.length ? (
+          <button type="button" onClick={nextStep} disabled={!canGoToNextStep()} className="workspace-button">
+            Suivant
+            <FontAwesomeIcon icon={faArrowRight} aria-hidden="true" />
+          </button>
+        ) : (
+          <button type="button" onClick={handleSubmit} className="workspace-button staff-btn-success">
+            <FontAwesomeIcon icon={faCheck} aria-hidden="true" />
+            {editingUser ? 'Enregistrer' : 'Créer'}
+          </button>
+        )}
+      </div>
+    </>
+  );
 
   const renderStepContent = () => {
     switch (currentStep) {
       case 1:
         return (
-          <div className="space-y-6">
-            <div className="text-center mb-8">
-              <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-500 text-white mb-4 shadow-lg shadow-blue-500/25">
-                <FontAwesomeIcon icon={faUser} className="w-8 h-8" />
-              </div>
-              <h3 className="text-xl font-bold text-slate-900">Informations personnelles</h3>
-              <p className="text-slate-500 mt-2">Entrez les informations d'identification de l'utilisateur</p>
+          <fieldset className="staff-form-section">
+            <legend>Identité</legend>
+            <div className="staff-field">
+              <label className="staff-label" htmlFor={`${uid}-nom`}>
+                Nom complet<span className="staff-required" aria-hidden="true">*</span>
+              </label>
+              <input
+                id={`${uid}-nom`}
+                data-autofocus
+                type="text"
+                autoComplete="name"
+                required
+                aria-required="true"
+                value={formData.nom}
+                onChange={(e) => setFormData({ ...formData, nom: e.target.value })}
+                placeholder="Ex. : Jean Mukendi"
+                className="staff-input"
+              />
             </div>
-            
-            <div className="space-y-5">
-              <div>
-                <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 mb-3">
-                  <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center">
-                    <FontAwesomeIcon icon={faUser} className="w-4 h-4 text-slate-500" />
-                  </div>
-                  Nom complet
-                  <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={formData.nom}
-                  onChange={(e) => setFormData({ ...formData, nom: e.target.value })}
-                  placeholder="Ex: Jean Dupont"
-                  className="w-full px-4 py-3.5 bg-slate-50 border-2 border-slate-200 rounded-xl focus:ring-4 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-slate-900 placeholder:text-slate-400 font-medium"
-                />
-              </div>
-              
-              <div>
-                <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 mb-3">
-                  <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center">
-                    <FontAwesomeIcon icon={faEnvelope} className="w-4 h-4 text-slate-500" />
-                  </div>
-                  Adresse email
-                  <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="email"
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="Ex: jean.dupont@entreprise.com"
-                  className={`w-full px-4 py-3.5 bg-slate-50 border-2 rounded-xl focus:ring-4 transition-all text-slate-900 placeholder:text-slate-400 font-medium ${
-                    formData.email && !formData.email.includes('@') 
-                      ? 'border-red-300 focus:ring-red-500/20 focus:border-red-500' 
-                      : 'border-slate-200 focus:ring-blue-500/20 focus:border-blue-500'
-                  }`}
-                />
-                {formData.email && !formData.email.includes('@') && (
-                  <p className="mt-2 text-sm text-red-500 flex items-center gap-2">
-                    <FontAwesomeIcon icon={faCircleXmark} className="w-4 h-4" />
-                    Veuillez entrer une adresse email valide
-                  </p>
-                )}
-              </div>
+            <div className="staff-field">
+              <label className="staff-label" htmlFor={`${uid}-email`}>
+                Adresse e-mail (identifiant de connexion)<span className="staff-required" aria-hidden="true">*</span>
+              </label>
+              <input
+                id={`${uid}-email`}
+                type="email"
+                autoComplete="email"
+                required
+                aria-required="true"
+                aria-invalid={emailInvalid}
+                aria-describedby={emailInvalid ? `${uid}-email-error` : undefined}
+                value={formData.email}
+                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                placeholder="Ex. : jean.mukendi@armp.cd"
+                className="staff-input"
+              />
+              {emailInvalid && (
+                <p id={`${uid}-email-error`} className="staff-error">
+                  <FontAwesomeIcon icon={faCircleXmark} aria-hidden="true" />
+                  Veuillez entrer une adresse e-mail valide.
+                </p>
+              )}
             </div>
-          </div>
+            <p className="staff-hint">Les champs marqués d’un astérisque (*) sont obligatoires.</p>
+          </fieldset>
         );
 
       case 2:
         return (
-          <div className="space-y-6">
-            <div className="text-center mb-8">
-              <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white mb-4 shadow-lg shadow-emerald-500/25">
-                <FontAwesomeIcon icon={faBriefcase} className="w-8 h-8" />
-              </div>
-              <h3 className="text-xl font-bold text-slate-900">Affectation et rôle</h3>
-              <p className="text-slate-500 mt-2">Définissez le rôle et le département de l'utilisateur</p>
-            </div>
-            
-            <div className="space-y-5">
-              <div>
-                <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 mb-3">
-                  <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center">
-                    <FontAwesomeIcon icon={faShieldAlt} className="w-4 h-4 text-slate-500" />
-                  </div>
-                  Rôle
-                  <span className="text-red-500">*</span>
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  {Object.values(Role)
-                    .filter((role) => role !== Role.DIRECTEUR_GENERAL || canChooseDirecteurGeneral)
-                    .map((role) => (
-                    <button
-                      key={role}
-                      type="button"
-                      onClick={() => setFormData({ ...formData, role })}
-                      className={`p-4 rounded-xl border-2 text-left transition-all ${
-                        formData.role === role
-                          ? 'border-blue-500 bg-blue-50 shadow-lg shadow-blue-500/10'
-                          : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className={`w-10 h-10 rounded-lg bg-gradient-to-br ${getRoleColor(role)} flex items-center justify-center mb-2`}>
-                        <FontAwesomeIcon icon={faUserGear} className="w-4 h-4 text-white" />
-                      </div>
-                      <div className="font-semibold text-slate-900 text-sm">{role.replace('_', ' ')}</div>
-                    </button>
+          <div className="staff-form">
+            <fieldset className="staff-form-section">
+              <legend>Rôle<span className="staff-required" aria-hidden="true">*</span></legend>
+              <div className="staff-role-options">
+                {Object.values(Role)
+                  .filter((role) => role !== Role.DIRECTEUR_GENERAL || canChooseDirecteurGeneral)
+                  .map((role, index) => (
+                    <label key={role} className="staff-role-option">
+                      <input
+                        type="radio"
+                        name={`${uid}-role`}
+                        value={role}
+                        checked={formData.role === role}
+                        onChange={() => setFormData({ ...formData, role })}
+                        data-autofocus={formData.role === role || (index === 0 && !formData.role) ? true : undefined}
+                      />
+                      <span>
+                        <strong>{ROLE_META[role].label}</strong>
+                        <span>{ROLE_META[role].description}</span>
+                      </span>
+                    </label>
                   ))}
-                </div>
-                {!canChooseDirecteurGeneral && (
-                  <p className="text-sm text-slate-500 mt-2 flex items-center gap-2">
-                    <FontAwesomeIcon icon={faInfoCircle} className="text-slate-400" />
-                    Un seul Directeur général est autorisé. Un utilisateur possède déjà ce rôle.
-                  </p>
-                )}
               </div>
-              
-              <div className="space-y-4">
-                {/* Direction texte libre (facultatif) */}
-                <div>
-                  <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 mb-3">
-                    <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center">
-                      <FontAwesomeIcon icon={faBuilding} className="w-4 h-4 text-slate-500" />
-                    </div>
-                    Direction (texte libre)
-                  </label>
+              {!canChooseDirecteurGeneral && (
+                <p className="staff-hint">
+                  <FontAwesomeIcon icon={faInfoCircle} aria-hidden="true" /> Un seul Directeur général est autorisé. Un compte possède déjà ce rôle.
+                </p>
+              )}
+            </fieldset>
+
+            <fieldset className="staff-form-section">
+              <legend>Place dans l’organigramme</legend>
+              <p className="staff-hint">
+                Choisissez d’abord une direction, puis une division, puis un bureau (ou service / sous-service) pour aligner précisément la personne dans l’organigramme.
+              </p>
+              <div className="staff-grid-3">
+                <div className="staff-field">
+                  <label className="staff-label" htmlFor={`${uid}-dir`}>Direction</label>
+                  <select
+                    id={`${uid}-dir`}
+                    value={selectedDirectionId}
+                    onChange={(e) => {
+                      const dirId = e.target.value;
+                      setSelectedDirectionId(dirId);
+                      setSelectedDivisionId('');
+                      setFormData((prev) => ({
+                        ...prev,
+                        entiteId: undefined,
+                        direction:
+                          entiteOrganisationnelleService.getEntityById(dirId)?.nom || prev.direction
+                      }));
+                    }}
+                    className="staff-select"
+                  >
+                    <option value="">Aucune</option>
+                    {entiteOrganisationnelleService
+                      .getDirectionsForFilters()
+                      .filter((e) => e.actif !== false)
+                      .map((dir) => (
+                        <option key={dir.id} value={dir.id}>
+                          {dir.nom}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="staff-field">
+                  <label className="staff-label" htmlFor={`${uid}-div`}>Division</label>
+                  <select
+                    id={`${uid}-div`}
+                    value={selectedDivisionId}
+                    onChange={(e) => {
+                      const divId = e.target.value;
+                      setSelectedDivisionId(divId);
+                      setFormData((prev) => ({
+                        ...prev,
+                        entiteId: undefined
+                      }));
+                    }}
+                    disabled={!selectedDirectionId}
+                    className="staff-select"
+                  >
+                    <option value="">Aucune</option>
+                    {selectedDirectionId &&
+                      entiteOrganisationnelleService
+                        .getDivisionsByDirection(selectedDirectionId)
+                        .filter((e) => e.actif !== false)
+                        .map((div) => (
+                          <option key={div.id} value={div.id}>
+                            {div.nom}
+                          </option>
+                        ))}
+                  </select>
+                </div>
+                <div className="staff-field">
+                  <label className="staff-label" htmlFor={`${uid}-ent`}>Bureau / entité détaillée</label>
+                  <select
+                    id={`${uid}-ent`}
+                    value={formData.entiteId || ''}
+                    onChange={(e) => {
+                      const entiteId = e.target.value || undefined;
+                      if (!entiteId) {
+                        setFormData((prev) => ({ ...prev, entiteId: undefined }));
+                        return;
+                      }
+                      const hierarchy = entiteOrganisationnelleService.getEntityHierarchy(entiteId);
+                      let direction = '';
+                      let service = '';
+                      hierarchy.forEach((entite) => {
+                        if (entite.type === 'direction') {
+                          direction = entite.nom;
+                        }
+                        if (entite.type === 'service') {
+                          service = entite.nom;
+                        }
+                      });
+                      setFormData((prev) => ({
+                        ...prev,
+                        entiteId,
+                        direction: direction || prev.direction,
+                        service: service || prev.service
+                      }));
+                    }}
+                    disabled={!selectedDivisionId}
+                    className="staff-select"
+                  >
+                    <option value="">Aucun</option>
+                    {selectedDivisionId &&
+                      (() => {
+                        const descendantIds =
+                          entiteOrganisationnelleService.getDescendantEntityIds(
+                            selectedDivisionId
+                          );
+                        return entities
+                          .filter(
+                            (e) =>
+                              e.actif !== false &&
+                              descendantIds.includes(e.id) &&
+                              (e.type === 'bureau' ||
+                                e.type === 'service' ||
+                                e.type === 'sous-service')
+                          )
+                          .map((entite) => {
+                            const hierarchy =
+                              entiteOrganisationnelleService.getEntityHierarchy(entite.id);
+                            const label = hierarchy.map((e) => e.nom).join(' → ');
+                            return (
+                              <option key={entite.id} value={entite.id}>
+                                {label}
+                              </option>
+                            );
+                          });
+                      })()}
+                  </select>
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset className="staff-form-section">
+              <legend>Direction et service (texte libre, facultatif)</legend>
+              <div className="staff-grid-2">
+                <div className="staff-field">
+                  <label className="staff-label" htmlFor={`${uid}-dirtxt`}>Direction</label>
                   <input
+                    id={`${uid}-dirtxt`}
                     type="text"
                     value={formData.direction}
                     onChange={(e) => setFormData({ ...formData, direction: e.target.value })}
-                    placeholder="Ex: Direction Administrative et Financière"
-                    className="w-full px-4 py-3.5 bg-slate-50 border-2 border-slate-200 rounded-xl focus:ring-4 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
+                    placeholder="Ex. : Direction Administrative et Financière"
+                    className="staff-input"
                   />
                 </div>
-
-                {/* Service texte libre (facultatif) */}
-                <div>
-                  <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 mb-3">
-                    <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center">
-                      <FontAwesomeIcon icon={faUsers} className="w-4 h-4 text-slate-500" />
-                    </div>
-                    Service (texte libre)
-                  </label>
+                <div className="staff-field">
+                  <label className="staff-label" htmlFor={`${uid}-srvtxt`}>Service</label>
                   <input
+                    id={`${uid}-srvtxt`}
                     type="text"
                     value={formData.service}
                     onChange={(e) => setFormData({ ...formData, service: e.target.value })}
-                    placeholder="Ex: Service Comptabilité Générale"
-                    className="w-full px-4 py-3.5 bg-slate-50 border-2 border-slate-200 rounded-xl focus:ring-4 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
+                    placeholder="Ex. : Service Comptabilité Générale"
+                    className="staff-input"
                   />
                 </div>
-
-                {/* Cascade Direction -> Division -> Bureau (ou entité feuille) */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div>
-                    <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 mb-3">
-                      <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center">
-                        <FontAwesomeIcon icon={faBuilding} className="w-4 h-4 text-slate-500" />
-                      </div>
-                      Direction (organigramme)
-                    </label>
-                    <select
-                      value={selectedDirectionId}
-                      onChange={(e) => {
-                        const dirId = e.target.value;
-                        setSelectedDirectionId(dirId);
-                        setSelectedDivisionId('');
-                        setFormData((prev) => ({
-                          ...prev,
-                          entiteId: undefined,
-                          direction:
-                            entiteOrganisationnelleService.getEntityById(dirId)?.nom || prev.direction
-                        }));
-                      }}
-                      className="w-full px-4 py-3.5 bg-slate-50 border-2 border-slate-200 rounded-xl focus:ring-4 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
-                    >
-                      <option value="">Aucune</option>
-                      {entiteOrganisationnelleService
-                        .getDirectionsForFilters()
-                        .filter((e) => e.actif !== false)
-                        .map((dir) => (
-                          <option key={dir.id} value={dir.id}>
-                            {dir.nom}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 mb-3">
-                      <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center">
-                        <FontAwesomeIcon icon={faUsers} className="w-4 h-4 text-slate-500" />
-                      </div>
-                      Division
-                    </label>
-                    <select
-                      value={selectedDivisionId}
-                      onChange={(e) => {
-                        const divId = e.target.value;
-                        setSelectedDivisionId(divId);
-                        setFormData((prev) => ({
-                          ...prev,
-                          entiteId: undefined
-                        }));
-                      }}
-                      disabled={!selectedDirectionId}
-                      className="w-full px-4 py-3.5 bg-slate-50 border-2 border-slate-200 rounded-xl focus:ring-4 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium disabled:bg-slate-100"
-                    >
-                      <option value="">Aucune</option>
-                      {selectedDirectionId &&
-                        entiteOrganisationnelleService
-                          .getDivisionsByDirection(selectedDirectionId)
-                          .filter((e) => e.actif !== false)
-                          .map((div) => (
-                            <option key={div.id} value={div.id}>
-                              {div.nom}
-                            </option>
-                          ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 mb-3">
-                      <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center">
-                        <FontAwesomeIcon icon={faBriefcase} className="w-4 h-4 text-slate-500" />
-                      </div>
-                      Bureau / entité détaillée
-                    </label>
-                    <select
-                      value={formData.entiteId || ''}
-                      onChange={(e) => {
-                        const entiteId = e.target.value || undefined;
-                        if (!entiteId) {
-                          setFormData((prev) => ({ ...prev, entiteId: undefined }));
-                          return;
-                        }
-                        const hierarchy = entiteOrganisationnelleService.getEntityHierarchy(entiteId);
-                        let direction = '';
-                        let service = '';
-                        hierarchy.forEach((entite) => {
-                          if (entite.type === 'direction') {
-                            direction = entite.nom;
-                          }
-                          if (entite.type === 'service') {
-                            service = entite.nom;
-                          }
-                        });
-                        setFormData((prev) => ({
-                          ...prev,
-                          entiteId,
-                          direction: direction || prev.direction,
-                          service: service || prev.service
-                        }));
-                      }}
-                      disabled={!selectedDivisionId}
-                      className="w-full px-4 py-3.5 bg-slate-50 border-2 border-slate-200 rounded-xl focus:ring-4 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium disabled:bg-slate-100"
-                    >
-                      <option value="">Aucun</option>
-                      {selectedDivisionId &&
-                        (() => {
-                          const descendantIds =
-                            entiteOrganisationnelleService.getDescendantEntityIds(
-                              selectedDivisionId
-                            );
-                          return entities
-                            .filter(
-                              (e) =>
-                                e.actif !== false &&
-                                descendantIds.includes(e.id) &&
-                                (e.type === 'bureau' ||
-                                  e.type === 'service' ||
-                                  e.type === 'sous-service')
-                            )
-                            .map((entite) => {
-                              const hierarchy =
-                                entiteOrganisationnelleService.getEntityHierarchy(entite.id);
-                              const label = hierarchy.map((e) => e.nom).join(' → ');
-                              return (
-                                <option key={entite.id} value={entite.id}>
-                                  {label}
-                                </option>
-                              );
-                            });
-                        })()}
-                    </select>
-                  </div>
-                </div>
-
-                <p className="mt-2 text-xs text-slate-500">
-                  Choisissez d&apos;abord une direction, puis une division, puis un bureau (ou
-                  service / sous-service) pour aligner précisément l&apos;utilisateur dans
-                  l&apos;organigramme.
-                </p>
               </div>
-            </div>
+              <p className="staff-hint">Rempli automatiquement quand vous choisissez une entité dans l’organigramme ; modifiable si besoin.</p>
+            </fieldset>
           </div>
         );
 
       case 3:
         return (
-          <div className="space-y-6">
-            <div className="text-center mb-8">
-              <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl bg-gradient-to-br from-green-500 to-emerald-500 text-white mb-4 shadow-lg shadow-green-500/25">
-                <FontAwesomeIcon icon={faCheck} className="w-8 h-8" />
-              </div>
-              <h3 className="text-xl font-bold text-slate-900">Confirmation</h3>
-              <p className="text-slate-500 mt-2">Vérifiez les informations avant de valider</p>
-            </div>
-            
-            {/* Résumé */}
-            <div className="bg-gradient-to-br from-slate-50 to-white rounded-2xl p-6 border border-slate-200 space-y-4">
-              <div className="flex items-center justify-between py-3 border-b border-slate-100">
-                <span className="text-slate-500 flex items-center gap-2">
-                  <FontAwesomeIcon icon={faUser} className="w-4 h-4" />
-                  Nom
-                </span>
-                <span className="font-semibold text-slate-900">{formData.nom}</span>
-              </div>
-              <div className="flex items-center justify-between py-3 border-b border-slate-100">
-                <span className="text-slate-500 flex items-center gap-2">
-                  <FontAwesomeIcon icon={faEnvelope} className="w-4 h-4" />
-                  Email
-                </span>
-                <span className="font-semibold text-slate-900">{formData.email}</span>
-              </div>
-              <div className="flex items-center justify-between py-3 border-b border-slate-100">
-                <span className="text-slate-500 flex items-center gap-2">
-                  <FontAwesomeIcon icon={faShieldAlt} className="w-4 h-4" />
-                  Rôle
-                </span>
-                <span className={`px-3 py-1.5 rounded-lg text-sm font-semibold border ${getRoleBadgeStyle(formData.role)}`}>
-                  {formData.role.replace('_', ' ')}
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-3 border-b border-slate-100">
-                <span className="text-slate-500 flex items-center gap-2">
-                  <FontAwesomeIcon icon={faBuilding} className="w-4 h-4" />
-                  Direction
-                </span>
-                <span className="font-semibold text-slate-900">{formData.direction || '—'}</span>
-              </div>
-              <div className="flex items-center justify-between py-3">
-                <span className="text-slate-500 flex items-center gap-2">
-                  <FontAwesomeIcon icon={faUsers} className="w-4 h-4" />
-                  Service
-                </span>
-                <span className="font-semibold text-slate-900">{formData.service || '—'}</span>
-              </div>
-              {formData.entiteId && (
-                <div className="flex items-center justify-between py-3">
-                  <span className="text-slate-500 flex items-center gap-2">
-                    <FontAwesomeIcon icon={faBriefcase} className="w-4 h-4" />
-                    Entité organisationnelle
-                  </span>
-                  <span className="font-semibold text-slate-900">
-                    {entiteOrganisationnelleService
-                      .getEntityHierarchy(formData.entiteId)
-                      .map((e) => e.nom)
-                      .join(' → ')}
-                  </span>
-                </div>
-              )}
-            </div>
-            
-            {/* Toggle Actif */}
-            <div className="flex items-center justify-between p-5 bg-white border-2 border-slate-200 rounded-2xl hover:border-slate-300 transition-colors">
-              <div className="flex items-center gap-4">
-                <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${
-                  formData.actif 
-                    ? 'bg-gradient-to-br from-green-500 to-emerald-500 shadow-lg shadow-green-500/25' 
-                    : 'bg-slate-200'
-                }`}>
-                  <FontAwesomeIcon 
-                    icon={formData.actif ? faCircleCheck : faCircleXmark} 
-                    className={`w-5 h-5 ${formData.actif ? 'text-white' : 'text-slate-500'}`} 
-                  />
-                </div>
-                <div>
-                  <p className="font-semibold text-slate-900">Activer le compte</p>
-                  <p className="text-sm text-slate-500">L'utilisateur pourra se connecter immédiatement</p>
-                </div>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={formData.actif}
-                  onChange={(e) => setFormData({ ...formData, actif: e.target.checked })}
-                  className="sr-only peer"
-                />
-                <div className="w-14 h-8 bg-slate-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-green-500/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:left-[4px] after:bg-white after:rounded-full after:h-6 after:w-6 after:transition-all after:shadow-md peer-checked:bg-green-500"></div>
-              </label>
-            </div>
+          <div className="staff-form">
+            <section aria-labelledby={`${uid}-recap`}>
+              <h3 id={`${uid}-recap`} className="staff-section-title">Vérifiez les informations</h3>
+              <dl className="staff-summary">
+                <dt>Nom</dt>
+                <dd>{formData.nom}</dd>
+                <dt>E-mail</dt>
+                <dd>{formData.email}</dd>
+                <dt>Rôle</dt>
+                <dd>{renderRoleBadge(formData.role)}</dd>
+                <dt>Direction</dt>
+                <dd>{formData.direction || '—'}</dd>
+                <dt>Service</dt>
+                <dd>{formData.service || '—'}</dd>
+                {formData.entiteId && (
+                  <>
+                    <dt>Entité</dt>
+                    <dd>
+                      {entiteOrganisationnelleService
+                        .getEntityHierarchy(formData.entiteId)
+                        .map((e) => e.nom)
+                        .join(' → ')}
+                    </dd>
+                  </>
+                )}
+              </dl>
+            </section>
+
+            <label className="staff-toggle" htmlFor={`${uid}-actif`}>
+              <span>
+                <strong>Compte actif</strong>
+                <span className="staff-hint">La personne pourra se connecter immédiatement.</span>
+              </span>
+              <input
+                id={`${uid}-actif`}
+                type="checkbox"
+                role="switch"
+                aria-checked={formData.actif}
+                checked={formData.actif}
+                onChange={(e) => setFormData({ ...formData, actif: e.target.checked })}
+                className="staff-switch"
+                data-autofocus
+              />
+            </label>
 
             {/* P11 — Secrétaire du DG (autorise l'orientation des courriers) */}
-            <div className="flex items-center justify-between p-5 bg-white border-2 border-amber-200 rounded-2xl hover:border-amber-300 transition-colors">
-              <div className="flex items-center gap-4">
-                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 shadow-lg shadow-amber-500/25 flex items-center justify-center">
-                  <FontAwesomeIcon icon={faArrowRight} className="w-5 h-5 text-white" />
-                </div>
-                <div>
-                  <p className="font-semibold text-slate-900">Secrétaire du DG</p>
-                  <p className="text-sm text-slate-500">Autorise l'orientation des courriers (vers le DG ou les directeurs de directions)</p>
-                </div>
-              </div>
+            <label className="staff-toggle" htmlFor={`${uid}-secdg`}>
+              <span>
+                <strong>Secrétaire du DG</strong>
+                <span className="staff-hint">Autorise l’orientation des courriers (vers le DG ou les directeurs de directions).</span>
+              </span>
               <input
+                id={`${uid}-secdg`}
                 type="checkbox"
+                role="switch"
+                aria-checked={formData.estSecrétaireDG}
                 checked={formData.estSecrétaireDG}
                 onChange={(e) => setFormData({ ...formData, estSecrétaireDG: e.target.checked })}
-                className="w-5 h-5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                className="staff-switch"
               />
-            </div>
+            </label>
           </div>
         );
 
@@ -847,619 +933,803 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
     }
   };
 
+  const resumeProgress = selectedUserForResume ? progressByUser.get(selectedUserForResume.id) : undefined;
+
   return (
-    <div className="space-y-6">
-      {/* En-tête — charte Paramètres/Dashboard */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-        <div className="flex items-center gap-5">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-cyan-600 flex items-center justify-center shadow-xl shadow-blue-500/25 ring-4 ring-white">
-            <FontAwesomeIcon icon={faUsers} className="w-7 h-7 text-white" />
-          </div>
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-              {employeeDirectory ? 'Employés de l’ARMP' : 'Gestion des utilisateurs'}
-            </h2>
-            <p className="text-slate-500 mt-0.5 text-sm">
-              Comptes, rôles et accès — vue centralisée
-            </p>
-          </div>
+    <div className="workspace-page staff-page">
+      {/* En-tête — langage « workspace » */}
+      <header className="workspace-heading">
+        <div>
+          <p className="workspace-eyebrow">Administration</p>
+          <h1>{employeeDirectory ? 'Employés de l’ARMP' : 'Gestion des utilisateurs'}</h1>
+          <p className="workspace-description">
+            {employeeDirectory
+              ? 'Annuaire des agents : comptes, rôles, place dans l’organigramme et suivi du traitement des dossiers.'
+              : 'Comptes, rôles et accès — vue centralisée.'}
+          </p>
         </div>
-        {/* Stats compactes */}
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 px-4 py-2.5 bg-emerald-50 border border-emerald-200/80 rounded-xl">
-            <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-            <span className="text-sm font-semibold text-emerald-700 tabular-nums">{activeUsers} actifs</span>
+        <dl className="staff-stats" aria-label="Synthèse des comptes">
+          <div className="staff-stat">
+            <dt>{plural(activeUsers, 'actif')}</dt>
+            <dd><span className="staff-dot staff-dot--active" aria-hidden="true" /> {activeUsers}</dd>
           </div>
-          <div className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-xl">
-            <div className="w-2.5 h-2.5 rounded-full bg-slate-400" />
-            <span className="text-sm font-semibold text-slate-600 tabular-nums">{inactiveUsers} inactifs</span>
+          <div className="staff-stat">
+            <dt>{plural(inactiveUsers, 'inactif')}</dt>
+            <dd><span className="staff-dot" aria-hidden="true" /> {inactiveUsers}</dd>
           </div>
-          <span className="text-sm text-slate-400 font-medium hidden sm:inline">
-            {filteredUsers.length} affiché{filteredUsers.length > 1 ? 's' : ''}
-          </span>
+          {progressAvailable && (
+            <div className="staff-stat">
+              <dt>avec retard ou blocage</dt>
+              <dd>{users.filter((u) => { const p = progressByUser.get(u.id); return !!p && (p.late > 0 || p.blocked > 0); }).length}</dd>
+            </div>
+          )}
+        </dl>
+      </header>
+
+      {/* Actions principales */}
+      <div className="staff-toolbar">
+        <div className="workspace-actions">
+          <button
+            type="button"
+            onClick={() => {
+              resetForm();
+              setShowForm(true);
+            }}
+            className="workspace-button"
+          >
+            <FontAwesomeIcon icon={faUserPlus} aria-hidden="true" />
+            {employeeDirectory ? 'Ajouter un employé' : 'Nouvel utilisateur'}
+          </button>
+          <button type="button" onClick={() => setShowImport(true)} className="workspace-button secondary">
+            <FontAwesomeIcon icon={faFileImport} aria-hidden="true" />
+            Importer
+          </button>
+          <button
+            type="button"
+            onClick={handleExportIdentifiants}
+            disabled={users.length === 0 || exporting}
+            className="workspace-button secondary"
+          >
+            <FontAwesomeIcon icon={exporting ? faSpinner : faFileExport} spin={exporting} aria-hidden="true" />
+            {exporting ? 'Export…' : 'Exporter (Excel)'}
+          </button>
         </div>
+        <button type="button" onClick={() => setShowGenerateModal(true)} className="staff-quiet-button">
+          <FontAwesomeIcon icon={faFlask} aria-hidden="true" />
+          Générer des comptes de test
+        </button>
       </div>
 
-      {/* Actions principales — charte bleu primaire */}
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          onClick={() => {
-            resetForm();
-            setShowForm(true);
-          }}
-          className="inline-flex items-center gap-2 px-5 py-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white rounded-xl font-semibold shadow-lg shadow-blue-500/25 hover:from-blue-700 hover:to-blue-800 hover:shadow-xl hover:shadow-blue-500/30 transition-all border border-blue-500/20"
-        >
-          <FontAwesomeIcon icon={faUserPlus} className="w-4 h-4" />
-          {employeeDirectory ? 'Ajouter un employé' : 'Nouvel utilisateur'}
-        </button>
-        <button
-          onClick={handleExportIdentifiants}
-          disabled={users.length === 0 || exporting}
-          className="inline-flex items-center gap-2 px-5 py-3 bg-white border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-50 hover:border-slate-300 transition-all font-semibold text-sm shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {exporting ? <FontAwesomeIcon icon={faSpinner} className="w-4 h-4 animate-spin" /> : <FontAwesomeIcon icon={faFileExport} className="w-4 h-4" />}
-          {exporting ? 'Export…' : 'Exporter'}
-        </button>
-        <button
-          onClick={() => setShowGenerateModal(true)}
-          className="inline-flex items-center gap-2 px-5 py-3 bg-white border border-emerald-200 text-emerald-700 rounded-xl hover:bg-emerald-50 hover:border-emerald-300 transition-all font-semibold text-sm"
-        >
-          <FontAwesomeIcon icon={faUsers} className="w-4 h-4" />
-          Générer des utilisateurs
-        </button>
-      </div>
-
-      {/* Barre de recherche et filtres — style Dashboard */}
-      <div className="bg-white rounded-2xl overflow-hidden border border-slate-200/80 shadow-lg shadow-slate-200/30">
-        <div className="px-5 py-4 bg-slate-50/80 border-b border-slate-200">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-            <div className="lg:col-span-2">
-              <div className="relative">
-                <FontAwesomeIcon icon={faSearch} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
-                <input
-                  type="text"
-                  placeholder="Nom, email, direction, service…"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-11 pr-10 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 shadow-sm"
-                />
-                {searchTerm && (
-                  <button
-                    onClick={() => setSearchTerm('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"
-                  >
-                    <FontAwesomeIcon icon={faTimes} className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
+      <section className="workspace-surface" aria-label={employeeDirectory ? 'Liste des employés' : 'Liste des utilisateurs'}>
+        {/* Recherche et filtres */}
+        <div className="staff-filters" role="search">
+          <div className="staff-field">
+            <label className="staff-label" htmlFor={`${uid}-q`}>Rechercher</label>
+            <div className="staff-search">
+              <FontAwesomeIcon icon={faSearch} aria-hidden="true" />
+              <input
+                id={`${uid}-q`}
+                type="search"
+                placeholder="Nom, e-mail, direction, service…"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="staff-input"
+              />
+              {searchTerm && (
+                <button type="button" onClick={() => setSearchTerm('')} className="staff-search-clear" aria-label="Effacer la recherche">
+                  <FontAwesomeIcon icon={faTimes} aria-hidden="true" />
+                </button>
+              )}
             </div>
-            <div className="relative">
-              <FontAwesomeIcon icon={faFilter} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm pointer-events-none" />
-              <select
-                value={filterRole}
-                onChange={(e) => setFilterRole(e.target.value as Role | '')}
-                className="w-full pl-11 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 shadow-sm cursor-pointer appearance-none"
-              >
-                <option value="">Tous les rôles</option>
-                {Object.values(Role).map(role => (
-                  <option key={role} value={role}>{role.replace('_', ' ')}</option>
-                ))}
-              </select>
-            </div>
-            <select
-              value={filterStatut}
-              onChange={(e) => setFilterStatut(e.target.value as 'all' | 'actif' | 'inactif')}
-              className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 shadow-sm cursor-pointer"
-            >
+          </div>
+          <div className="staff-field">
+            <label className="staff-label" htmlFor={`${uid}-frole`}>Rôle</label>
+            <select id={`${uid}-frole`} value={filterRole} onChange={(e) => setFilterRole(e.target.value as Role | '')} className="staff-select">
+              <option value="">Tous les rôles</option>
+              {Object.values(Role).map(role => (
+                <option key={role} value={role}>{roleLabel(role)}</option>
+              ))}
+            </select>
+          </div>
+          <div className="staff-field">
+            <label className="staff-label" htmlFor={`${uid}-fstat`}>Statut</label>
+            <select id={`${uid}-fstat`} value={filterStatut} onChange={(e) => setFilterStatut(e.target.value as 'all' | 'actif' | 'inactif')} className="staff-select">
               <option value="all">Tous les statuts</option>
               <option value="actif">Actifs</option>
               <option value="inactif">Inactifs</option>
             </select>
-            <select
-              value={filterDirection}
-              onChange={(e) => setFilterDirection(e.target.value)}
-              className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 shadow-sm cursor-pointer"
-            >
+          </div>
+          <div className="staff-field">
+            <label className="staff-label" htmlFor={`${uid}-fdir`}>Direction</label>
+            <select id={`${uid}-fdir`} value={filterDirection} onChange={(e) => setFilterDirection(e.target.value)} className="staff-select">
               <option value="">Toutes les directions</option>
               {uniqueDirections.map(dir => (
                 <option key={dir} value={dir}>{dir}</option>
               ))}
             </select>
           </div>
-          <div className="mt-3 flex items-center justify-between flex-wrap gap-2">
-            <p className="text-sm text-slate-600 font-medium">
-              {filteredUsers.length} utilisateur{filteredUsers.length > 1 ? 's' : ''} trouvé{filteredUsers.length > 1 ? 's' : ''}
-            </p>
-            {(searchTerm || filterRole || filterStatut !== 'all' || filterDirection) && (
-              <button
-                onClick={() => {
-                  setSearchTerm('');
-                  setFilterRole('');
-                  setFilterStatut('all');
-                  setFilterDirection('');
-                }}
-                className="text-sm text-blue-600 hover:text-blue-700 font-semibold flex items-center gap-1.5"
-              >
-                <FontAwesomeIcon icon={faTimes} className="w-3 h-3" />
-                Réinitialiser
-              </button>
-            )}
+          <div className="staff-field">
+            <label className="staff-label" htmlFor={`${uid}-fsuivi`}>Suivi des dossiers</label>
+            <select
+              id={`${uid}-fsuivi`}
+              value={filterSuivi}
+              onChange={(e) => setFilterSuivi(e.target.value as 'all' | 'alert' | 'none')}
+              className="staff-select"
+              disabled={!progressAvailable}
+            >
+              <option value="all">Tous</option>
+              <option value="alert">Avec retard ou blocage</option>
+              <option value="none">Aucun dossier confié</option>
+            </select>
           </div>
         </div>
-      </div>
-
-      {/* Modal création / modification — charte bleue */}
-      {showForm && (
-        <UsersPortal>
-          <div className="fixed inset-0 z-[50000] flex items-center justify-center bg-slate-900/50 backdrop-blur-md p-4">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl border border-slate-200/80 max-h-[90vh] flex flex-col animate-slideIn overflow-hidden">
-            {/* Header avec étapes — charte */}
-            <div className="flex-shrink-0 px-6 py-5 bg-gradient-to-r from-blue-600 to-blue-700 rounded-t-2xl">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-sm flex items-center justify-center">
-                    <FontAwesomeIcon icon={editingUser ? faEdit : faUserPlus} className="w-4 h-4 text-white" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-white">
-                      {editingUser ? 'Modifier l\'utilisateur' : 'Nouvel utilisateur'}
-                    </h3>
-                    <p className="text-white/70 text-xs mt-0.5">
-                      Étape {currentStep} sur {formSteps.length}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={resetForm}
-                  className="w-10 h-10 rounded-xl bg-white/15 text-white hover:bg-white/25 transition-colors flex items-center justify-center"
-                  title="Fermer"
-                >
-                  <FontAwesomeIcon icon={faTimes} className="w-4 h-4" />
-                </button>
-              </div>
-              {/* Indicateur d'étapes */}
-              <div className="flex items-center justify-between mt-4">
-                {formSteps.map((step, index) => (
-                  <React.Fragment key={step.id}>
-                    <div className="flex flex-col items-center">
-                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all ${
-                        currentStep >= step.id ? 'bg-white text-blue-600 shadow-md' : 'bg-white/20 text-white/80'
-                      }`}>
-                        {currentStep > step.id ? (
-                          <FontAwesomeIcon icon={faCheck} className="w-4 h-4" />
-                        ) : (
-                          <FontAwesomeIcon icon={step.icon} className="w-4 h-4" />
-                        )}
-                      </div>
-                      <span className={`text-[10px] mt-1 font-semibold ${currentStep >= step.id ? 'text-white' : 'text-white/70'}`}>
-                        {step.title}
-                      </span>
-                    </div>
-                    {index < formSteps.length - 1 && (
-                      <div className={`flex-1 h-0.5 mx-2 rounded-full ${currentStep > step.id ? 'bg-white' : 'bg-white/20'}`} />
-                    )}
-                  </React.Fragment>
-                ))}
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto p-6 sm:p-8">
-              {renderStepContent()}
-              {submitError && (
-                <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-                  {submitError}
-                </p>
-              )}
-            </div>
-            <div className="flex-shrink-0 flex justify-between gap-4 px-6 sm:px-8 py-5 border-t border-slate-200 bg-slate-50/80">
-              <button
-                type="button"
-                onClick={currentStep === 1 ? resetForm : prevStep}
-                className="px-5 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 hover:border-slate-300 transition-all flex items-center gap-2 shadow-sm"
-              >
-                <FontAwesomeIcon icon={faChevronLeft} className="w-3.5 h-3.5" />
-                {currentStep === 1 ? 'Annuler' : 'Précédent'}
+        <div className="staff-results">
+          <div className="staff-results-count">
+          <p aria-live="polite">
+            <strong>{filteredUsers.length}</strong> {plural(filteredUsers.length, noun)} {plural(filteredUsers.length, 'trouvé')}
+            {progressState === 'error' && <span> · suivi des dossiers indisponible</span>}
+          </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchTerm('');
+                setFilterRole('');
+                setFilterStatut('all');
+                setFilterDirection('');
+                setFilterSuivi('all');
+              }}
+              className="staff-link-button"
+            >
+              <FontAwesomeIcon icon={faTimes} aria-hidden="true" />
+              Réinitialiser les filtres
+            </button>
+          )}
+          </div>
+          <div className="staff-view-controls">
+            <label className="staff-inline-field">
+              <span>Trier par</span>
+              <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortKey)} className="staff-select staff-select--compact">
+                <option value="nom-asc">Nom (A → Z)</option>
+                <option value="nom-desc">Nom (Z → A)</option>
+                <option value="recent">Plus récents</option>
+                <option value="role">Rôle (hiérarchie)</option>
+                {progressAvailable && <option value="perf-desc">Taux de traitement (meilleur)</option>}
+                {progressAvailable && <option value="perf-asc">Taux de traitement (à suivre)</option>}
+                {progressAvailable && <option value="alertes">Retards et blocages</option>}
+              </select>
+            </label>
+            <label className="staff-inline-field">
+              <span>Par page</span>
+              <select value={itemsPerPage} onChange={(e) => setItemsPerPage(Number(e.target.value))} className="staff-select staff-select--compact">
+                {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+            <div className="staff-segmented" role="group" aria-label="Mode d’affichage">
+              <button type="button" aria-pressed={viewMode === 'list'} onClick={() => setViewMode('list')} title="Affichage en liste">
+                <FontAwesomeIcon icon={faTableList} aria-hidden="true" />
+                <span>Liste</span>
               </button>
-              {currentStep < formSteps.length ? (
-                <button
-                  type="button"
-                  onClick={nextStep}
-                  disabled={!canGoToNextStep()}
-                  className="px-5 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-blue-700 rounded-xl hover:from-blue-700 hover:to-blue-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-lg shadow-blue-500/25 flex items-center gap-2 border border-blue-500/20"
-                >
-                  Suivant
-                  <FontAwesomeIcon icon={faArrowRight} className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleSubmit}
-                  className="px-5 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-emerald-600 to-emerald-700 rounded-xl hover:from-emerald-700 hover:to-emerald-800 transition-all shadow-lg shadow-emerald-500/25 flex items-center gap-2 border border-emerald-500/20"
-                >
-                  <FontAwesomeIcon icon={faCheck} className="w-4 h-4" />
-                  {editingUser ? 'Enregistrer' : 'Créer'}
-                </button>
-              )}
+              <button type="button" aria-pressed={viewMode === 'cards'} onClick={() => setViewMode('cards')} title="Affichage en cartes">
+                <FontAwesomeIcon icon={faGrip} aria-hidden="true" />
+                <span>Cartes</span>
+              </button>
             </div>
           </div>
         </div>
-        </UsersPortal>
-      )}
 
-      {/* Table des utilisateurs — style Dashboard */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xl shadow-slate-200/40 overflow-hidden relative min-h-[320px]">
-        {loading && (
-          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-slate-50/90 backdrop-blur-sm">
-            <FontAwesomeIcon icon={faSpinner} className="w-10 h-10 text-blue-600 animate-spin mb-3" />
-            <p className="text-sm font-medium text-slate-600">Chargement des utilisateurs…</p>
-          </div>
-        )}
+        {/* Actions groupées */}
         {selectedUsers.size > 0 && (
-          <div className="px-6 py-3 bg-blue-50 border-b border-blue-100 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-sm font-semibold text-blue-800">
-              {selectedUsers.size} utilisateur{selectedUsers.size > 1 ? 's' : ''} sélectionné{selectedUsers.size > 1 ? 's' : ''}
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => { setBulkNewRole(''); setShowBulkRoleModal(true); }}
-                disabled={bulkActionLoading}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
-                title="Changer le rôle des utilisateurs sélectionnés"
-              >
-                <FontAwesomeIcon icon={faShieldAlt} className="text-[10px]" />
+          <div className="staff-bulkbar" role="region" aria-label="Actions sur la sélection">
+            <p aria-live="polite">
+              {selectedUsers.size} {plural(selectedUsers.size, noun)} {plural(selectedUsers.size, 'sélectionné')}
+            </p>
+            <div className="workspace-actions">
+              <button type="button" onClick={() => { setBulkNewRole(''); setShowBulkRoleModal(true); }} disabled={bulkActionLoading} className="workspace-button">
+                <FontAwesomeIcon icon={faShieldAlt} aria-hidden="true" />
                 Changer le rôle
               </button>
-              <button
-                onClick={() => handleBulkSetActif(true)}
-                disabled={bulkActionLoading}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-50"
-                title="Activer la sélection"
-              >
-                <FontAwesomeIcon icon={faToggleOn} className="text-[10px]" />
+              <button type="button" onClick={() => handleBulkSetActif(true)} disabled={bulkActionLoading} className="workspace-button secondary">
+                <FontAwesomeIcon icon={faToggleOn} aria-hidden="true" />
                 Activer
               </button>
-              <button
-                onClick={() => handleBulkSetActif(false)}
-                disabled={bulkActionLoading}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-50"
-                title="Désactiver la sélection"
-              >
-                <FontAwesomeIcon icon={faToggleOff} className="text-[10px]" />
+              <button type="button" onClick={() => handleBulkSetActif(false)} disabled={bulkActionLoading} className="workspace-button secondary">
+                <FontAwesomeIcon icon={faToggleOff} aria-hidden="true" />
                 Désactiver
               </button>
-              <button onClick={() => setSelectedUsers(new Set())} className="text-sm text-blue-600 hover:text-blue-800 font-semibold px-3 py-2 rounded-lg hover:bg-blue-100 transition-colors">
+              <button type="button" onClick={() => setSelectedUsers(new Set())} className="staff-link-button">
                 Désélectionner tout
               </button>
             </div>
           </div>
         )}
-        <div className="overflow-x-auto">
-          <table className="min-w-full">
+
+        {/* Tableau */}
+        <div className="staff-table-wrap" aria-busy={loading}>
+          {loading && (
+            <div className="staff-loading" role="status">
+              <FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" />
+              Chargement des {noun}s…
+            </div>
+          )}
+          {viewMode === 'cards' ? (
+            <>
+              <div className="staff-cards-head">
+                <label className="staff-check-hit staff-check-hit--wide">
+                  <input
+                    type="checkbox"
+                    className="staff-checkbox"
+                    ref={(el) => { if (el) el.indeterminate = selectedOnPage > 0 && selectedOnPage < pageIds.length; }}
+                    checked={selectedUsers.size === paginatedUsers.length && paginatedUsers.length > 0}
+                    onChange={handleSelectAll}
+                  />
+                  <span>Sélectionner tous les comptes de cette page</span>
+                </label>
+              </div>
+              {paginatedUsers.length > 0 ? (
+                <ul className="staff-cards" aria-label={employeeDirectory ? 'Employés' : 'Utilisateurs'}>
+                  {paginatedUsers.map((u) => (
+                    <li key={u.id} className={`staff-card ${selectedUsers.has(u.id) ? 'is-selected' : ''} ${u.actif ? '' : 'is-inactive'}`}>
+                      <div className="staff-card-top">
+                        <label className="staff-check-hit">
+                          <input
+                            type="checkbox"
+                            className="staff-checkbox"
+                            checked={selectedUsers.has(u.id)}
+                            onChange={() => handleSelectUser(u.id)}
+                            aria-label={`Sélectionner ${u.nom}`}
+                          />
+                        </label>
+                        {renderStatus(u.actif)}
+                        <button
+                          type="button"
+                          className="staff-icon-button"
+                          onClick={() => handleEdit(u)}
+                          aria-label={`Modifier ${u.nom}`}
+                          title="Modifier"
+                        >
+                          <FontAwesomeIcon icon={faEdit} aria-hidden="true" />
+                        </button>
+                      </div>
+                      <div className="staff-card-identity">
+                        <span className="staff-avatar staff-avatar--lg" data-role={u.role} aria-hidden="true">{initials(u.nom)}</span>
+                        <div className="min-w-0">
+                          <h3 className="staff-card-name">
+                            <button type="button" className="staff-name" onClick={() => openResume(u)}>
+                              {u.nom}
+                            </button>
+                          </h3>
+                          <p className="staff-email">{u.email}</p>
+                        </div>
+                      </div>
+                      <div className="staff-meta">
+                        {renderRoleBadge(u.role)}
+                        {u.estSecrétaireDG && <span className="staff-flag">Secrétaire du DG</span>}
+                      </div>
+                      <dl className="staff-card-facts">
+                        <div>
+                          <dt>Direction</dt>
+                          <dd>{u.direction || <span className="staff-empty-value">Non affecté</span>}</dd>
+                        </div>
+                        <div>
+                          <dt>Service</dt>
+                          <dd>{u.service || <span className="staff-empty-value">—</span>}</dd>
+                        </div>
+                      </dl>
+                      <div className="staff-card-suivi">
+                        <span className="staff-card-suivi-label">Suivi des dossiers</span>
+                        {renderSuivi(u.id)}
+                      </div>
+                      <button type="button" className="staff-card-open" onClick={() => openResume(u)} aria-label={`Ouvrir la fiche de ${u.nom}`}>
+                        Voir la fiche
+                        <FontAwesomeIcon icon={faArrowRight} aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="staff-empty">
+                  <FontAwesomeIcon icon={faUsers} aria-hidden="true" />
+                  <strong>{loading ? 'Chargement…' : `Aucun ${noun} trouvé`}</strong>
+                  {!loading && (hasActiveFilters ? 'Modifiez ou réinitialisez les filtres.' : `Ajoutez un premier ${noun}.`)}
+                </div>
+              )}
+            </>
+          ) : (
+          <table className="staff-table">
+            <caption className="sr-only">
+              {employeeDirectory ? 'Employés de l’ARMP' : 'Utilisateurs'} — page {currentPage} sur {Math.max(totalPages, 1)}. Ouvrez une fiche en activant le nom.
+            </caption>
             <thead>
-              <tr className="bg-slate-100 border-b-2 border-slate-200">
-                <th className="px-4 py-3.5 text-left w-12">
-                  <div className="flex items-center justify-center">
+              <tr>
+                <th scope="col" className="staff-check-cell">
+                  <label className="staff-check-hit">
                     <input
                       type="checkbox"
+                      className="staff-checkbox"
+                      ref={(el) => { if (el) el.indeterminate = selectedOnPage > 0 && selectedOnPage < pageIds.length; }}
                       checked={selectedUsers.size === paginatedUsers.length && paginatedUsers.length > 0}
                       onChange={handleSelectAll}
-                      className="w-4 h-4 text-blue-600 border-slate-300 rounded focus:ring-2 focus:ring-blue-500/30 cursor-pointer"
+                      aria-label="Sélectionner tous les comptes de cette page"
                     />
-                  </div>
+                  </label>
                 </th>
-                <th className="px-5 py-3.5 text-left">
-                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">Utilisateur</span>
-                </th>
-                <th className="px-5 py-3.5 text-left hidden lg:table-cell">
-                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">Affectation</span>
-                </th>
-                <th className="px-4 py-3.5 text-left w-28">
-                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">Statut</span>
-                </th>
+                <th scope="col">{Noun}</th>
+                <th scope="col" className="hidden lg:table-cell">Affectation</th>
+                <th scope="col" className="hidden md:table-cell">Suivi des dossiers</th>
+                <th scope="col">Statut</th>
+                <th scope="col" className="staff-row-actions"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody>
               {paginatedUsers.length > 0 ? (
-                paginatedUsers.map((user, index) => (
+                paginatedUsers.map((u) => (
                   <tr
-                    key={user.id}
-                    className={`group transition-colors duration-150 cursor-pointer ${
-                      index % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'
-                    } ${
-                      selectedUsers.has(user.id)
-                        ? 'bg-blue-50/80 hover:bg-blue-50'
-                        : 'hover:bg-slate-50'
-                    } ${selectedUsers.has(user.id) ? 'border-l-4 border-l-blue-500' : 'border-l-4 border-l-transparent'}`}
-                    onClick={() => {
-                      setSelectedUserForResume(user);
-                      setShowResumeModal(true);
-                    }}
+                    key={u.id}
+                    className={selectedUsers.has(u.id) ? 'is-selected' : undefined}
+                    onClick={() => openResume(u)}
                   >
-                    <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-center">
+                    <td className="staff-check-cell" onClick={(e) => e.stopPropagation()}>
+                      <label className="staff-check-hit">
                         <input
                           type="checkbox"
-                          checked={selectedUsers.has(user.id)}
-                          onChange={() => handleSelectUser(user.id)}
-                          className="w-4 h-4 text-blue-600 border-slate-300 rounded focus:ring-2 focus:ring-blue-500/30 cursor-pointer"
+                          className="staff-checkbox"
+                          checked={selectedUsers.has(u.id)}
+                          onChange={() => handleSelectUser(u.id)}
+                          aria-label={`Sélectionner ${u.nom}`}
                         />
-                      </div>
+                      </label>
                     </td>
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${getRoleColor(user.role)} flex items-center justify-center text-white font-bold text-sm shadow-md flex-shrink-0`}>
-                          {user.nom.charAt(0).toUpperCase()}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="font-semibold text-slate-900 text-sm truncate">{user.nom}</div>
-                          <p className="text-xs text-slate-500 truncate mt-0.5">{user.email}</p>
-                          <div className="mt-1.5 flex flex-wrap gap-1.5">
-                            <span className={`inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded uppercase tracking-wide ${getRoleBadgeStyle(user.role)}`}>
-                              {user.role.replace('_', ' ')}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5 hidden lg:table-cell">
-                      {user.direction || user.service ? (
+                    <td>
+                      <div className="staff-person">
+                        <span className="staff-avatar" data-role={u.role} aria-hidden="true">{initials(u.nom)}</span>
                         <div className="min-w-0">
-                          {user.direction && (
-                            <div className="flex items-center gap-2 text-sm text-slate-800">
-                              <span className="truncate font-medium">{user.direction}</span>
-                            </div>
+                          <button
+                            type="button"
+                            className="staff-name"
+                            onClick={(e) => { e.stopPropagation(); openResume(u); }}
+                          >
+                            {u.nom}
+                          </button>
+                          <p className="staff-email">{u.email}</p>
+                          <div className="staff-meta">
+                            {renderRoleBadge(u.role)}
+                            {u.estSecrétaireDG && <span className="staff-flag">Secrétaire du DG</span>}
+                          </div>
+                          {(u.direction || u.service) && (
+                            <p className="staff-assign-inline lg:hidden">{[u.direction, u.service].filter(Boolean).join(' · ')}</p>
                           )}
-                          {user.service && (
-                            <div className="text-xs text-slate-500 mt-0.5 truncate">{user.service}</div>
-                          )}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="hidden lg:table-cell">
+                      {u.direction || u.service ? (
+                        <div className="staff-assign">
+                          {u.direction && <div className="staff-assign-direction">{u.direction}</div>}
+                          {u.service && <div className="staff-assign-service">{u.service}</div>}
                         </div>
                       ) : (
-                        <span className="text-sm text-slate-400 italic">—</span>
+                        <span className="staff-empty-value">Non affecté</span>
                       )}
                     </td>
-                    <td className="px-4 py-3.5 whitespace-nowrap">
-                      <span className={`inline-flex items-center gap-2 px-2.5 py-1 text-xs font-bold rounded-lg ${
-                        user.actif
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                          : 'bg-slate-100 text-slate-600 border border-slate-200'
-                      }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${user.actif ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
-                        {user.actif ? 'Actif' : 'Inactif'}
-                      </span>
+                    <td className="hidden md:table-cell">{renderSuivi(u.id)}</td>
+                    <td>{renderStatus(u.actif)}</td>
+                    <td className="staff-row-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="staff-icon-button"
+                        onClick={() => handleEdit(u)}
+                        aria-label={`Modifier ${u.nom}`}
+                        title="Modifier"
+                      >
+                        <FontAwesomeIcon icon={faEdit} aria-hidden="true" />
+                      </button>
                     </td>
                   </tr>
                 ))
               ) : (
                 <tr>
-                  <td colSpan={4} className="px-6 py-16 text-center">
-                    <div className="w-20 h-20 rounded-2xl bg-slate-100 flex items-center justify-center mx-auto mb-5">
-                      <FontAwesomeIcon icon={faUsers} className="w-10 h-10 text-slate-400" />
-                    </div>
-                    <p className="text-slate-600 font-medium">Aucun utilisateur trouvé</p>
-                    <p className="text-sm text-slate-500 mt-1">
-                      Modifiez les filtres ou créez un nouvel utilisateur.
-                    </p>
+                  <td colSpan={6} className="staff-empty">
+                    <FontAwesomeIcon icon={faUsers} aria-hidden="true" />
+                    <strong>{loading ? 'Chargement…' : `Aucun ${noun} trouvé`}</strong>
+                    {!loading && (hasActiveFilters ? 'Modifiez ou réinitialisez les filtres.' : `Ajoutez un premier ${noun}.`)}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
+          )}
         </div>
 
-        {/* Pagination — charte Dashboard */}
+        {/* Pagination — composant partagé de la liste des courriers */}
         {totalPages > 1 && (
-          <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <p className="text-sm text-slate-600 order-2 sm:order-1">
-              <span className="font-semibold text-slate-800">{startIndex + 1}</span>
-              <span className="text-slate-400 mx-1">–</span>
-              <span className="font-semibold text-slate-800">{Math.min(endIndex, filteredUsers.length)}</span>
-              <span className="text-slate-500 ml-1">sur {filteredUsers.length}</span>
+          <nav className="courrier-pagination staff-pagination" aria-label="Pagination">
+            <p className="courrier-page-summary">
+              <strong>{startIndex + 1}</strong>–<strong>{Math.min(endIndex, filteredUsers.length)}</strong> sur {filteredUsers.length}
             </p>
-            <div className="flex items-center gap-1 order-1 sm:order-2">
-              <button onClick={() => goToPage(currentPage - 1)} disabled={currentPage === 1} className={`p-2.5 rounded-lg transition-colors ${currentPage === 1 ? 'text-slate-300 cursor-not-allowed' : 'text-slate-600 hover:bg-white hover:shadow-sm border border-slate-200'}`} title="Page précédente">
-                <FontAwesomeIcon icon={faChevronLeft} className="w-4 h-4" />
+            <div className="courrier-page-buttons">
+              <button type="button" onClick={() => goToPage(currentPage - 1)} disabled={currentPage === 1} aria-label="Page précédente">
+                <FontAwesomeIcon icon={faChevronLeft} aria-hidden="true" />
               </button>
-              <div className="flex items-center gap-0.5">
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => {
-                  if (page === 1 || page === totalPages || (page >= currentPage - 1 && page <= currentPage + 1)) {
-                    return (
-                      <button key={page} onClick={() => goToPage(page)} className={`min-w-[2.25rem] h-9 rounded-lg text-sm font-semibold transition-all ${currentPage === page ? 'bg-slate-800 text-white shadow-md' : 'text-slate-600 hover:bg-white hover:shadow-sm border border-slate-200'}`}>
-                        {page}
-                      </button>
-                    );
-                  } else if (page === currentPage - 2 || page === currentPage + 2) {
-                    return <span key={page} className="px-2 text-slate-400 font-medium">…</span>;
-                  }
-                  return null;
-                })}
-              </div>
-              <button onClick={() => goToPage(currentPage + 1)} disabled={currentPage === totalPages} className={`p-2.5 rounded-lg transition-colors ${currentPage === totalPages ? 'text-slate-300 cursor-not-allowed' : 'text-slate-600 hover:bg-white hover:shadow-sm border border-slate-200'}`} title="Page suivante">
-                <FontAwesomeIcon icon={faChevronRight} className="w-4 h-4" />
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => {
+                if (page === 1 || page === totalPages || (page >= currentPage - 1 && page <= currentPage + 1)) {
+                  return (
+                    <button
+                      type="button"
+                      key={page}
+                      onClick={() => goToPage(page)}
+                      aria-current={currentPage === page ? 'page' : undefined}
+                      aria-label={`Page ${page}`}
+                    >
+                      {page}
+                    </button>
+                  );
+                } else if (page === currentPage - 2 || page === currentPage + 2) {
+                  return <span key={page} className="courrier-page-ellipsis" aria-hidden="true">…</span>;
+                }
+                return null;
+              })}
+              <button type="button" onClick={() => goToPage(currentPage + 1)} disabled={currentPage === totalPages} aria-label="Page suivante">
+                <FontAwesomeIcon icon={faChevronRight} aria-hidden="true" />
               </button>
             </div>
-          </div>
+          </nav>
         )}
-      </div>
+      </section>
 
-      {/* Modal action groupée : changer le rôle */}
-      {showBulkRoleModal && (
-        <UsersPortal>
-          <div className="fixed inset-0 z-[50000] flex items-center justify-center bg-slate-900/50 backdrop-blur-md p-4" onClick={() => { setShowBulkRoleModal(false); setBulkNewRole(''); }}>
-            <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-200" onClick={(e) => e.stopPropagation()}>
-              <h3 className="text-lg font-bold text-slate-900 mb-2 flex items-center gap-2">
-                <FontAwesomeIcon icon={faShieldAlt} className="text-blue-600" />
-                Changer le rôle
-              </h3>
-              <p className="text-sm text-slate-600 mb-4">
-                {selectedUsers.size} utilisateur(s) sélectionné(s). Choisissez le nouveau rôle à appliquer.
-              </p>
-              <select
-                value={bulkNewRole}
-                onChange={(e) => setBulkNewRole((e.target.value || '') as Role | '')}
-                className="w-full px-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-slate-800 font-medium"
-              >
-                <option value="">Sélectionner un rôle</option>
-                {Object.values(Role)
-                  .filter(r => r !== Role.SUPER_ADMIN && (r !== Role.DIRECTEUR_GENERAL || !existingDG))
-                  .map(role => (
-                  <option key={role} value={role}>{role.replace('_', ' ')}</option>
-                ))}
-              </select>
-              <div className="flex justify-end gap-2 mt-5">
-                <button onClick={() => { setShowBulkRoleModal(false); setBulkNewRole(''); }} className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-medium">
-                  Annuler
-                </button>
-                <button
-                  onClick={handleBulkChangeRole}
-                  disabled={!bulkNewRole || bulkActionLoading}
-                  className="px-4 py-2 rounded-xl bg-blue-600 text-white hover:bg-blue-700 font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+      {/* Fenêtre création / modification (assistant en 3 étapes) */}
+      {showForm && (
+        <AccessibleDialog
+          onClose={resetForm}
+          icon={<FontAwesomeIcon icon={editingUser ? faEdit : faUserPlus} />}
+          title={editingUser ? `Modifier ${editingUser.nom}` : (employeeDirectory ? 'Ajouter un employé' : 'Nouvel utilisateur')}
+          description={`Étape ${currentStep} sur ${formSteps.length} · ${formSteps[currentStep - 1].description}`}
+          closeOnBackdrop={false}
+          headerExtra={
+            <ol className="staff-steps" aria-label="Étapes">
+              {formSteps.map((step) => (
+                <li
+                  key={step.id}
+                  className={`staff-step ${currentStep === step.id ? 'is-current' : ''} ${currentStep > step.id ? 'is-done' : ''}`}
+                  aria-current={currentStep === step.id ? 'step' : undefined}
                 >
-                  {bulkActionLoading ? <><FontAwesomeIcon icon={faSpinner} className="animate-spin" /> Application…</> : 'Appliquer'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </UsersPortal>
+                  <span className="staff-step-index" aria-hidden="true">
+                    {currentStep > step.id ? <FontAwesomeIcon icon={faCheck} /> : step.id}
+                  </span>
+                  <span className="staff-step-label">{step.title}</span>
+                  {currentStep > step.id && <span className="sr-only"> (terminée)</span>}
+                </li>
+              ))}
+            </ol>
+          }
+          footer={stepFooter}
+        >
+          <form
+            key={currentStep}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (currentStep < formSteps.length) nextStep();
+            }}
+            noValidate
+          >
+            {renderStepContent()}
+            {/* Entrée valide l'étape courante (sans créer le compte avant le récapitulatif) */}
+            <button type="submit" hidden tabIndex={-1} aria-hidden="true" />
+          </form>
+          {submitError && (
+            <p role="alert" className="staff-callout staff-callout--warning mt-4">
+              <FontAwesomeIcon icon={faTriangleExclamation} aria-hidden="true" />
+              <span>{submitError}</span>
+            </p>
+          )}
+        </AccessibleDialog>
       )}
 
-      {/* Modal Détails utilisateur — charte */}
+      {/* Fenêtre d'import Excel / CSV */}
+      {showImport && (
+        <ImportEmployesDialog
+          existingUsers={users}
+          roleLabels={ROLE_LABELS}
+          noun={noun}
+          onClose={() => setShowImport(false)}
+          createUser={(newUser) => adminService.createUser(newUser)}
+          onDone={loadUsers}
+        />
+      )}
+
+      {/* Fenêtre action groupée : changer le rôle */}
+      {showBulkRoleModal && (
+        <AccessibleDialog
+          size="md"
+          onClose={closeBulkRole}
+          closeDisabled={bulkActionLoading}
+          icon={<FontAwesomeIcon icon={faShieldAlt} />}
+          title="Changer le rôle"
+          description={`${selectedUsers.size} ${plural(selectedUsers.size, noun)} ${plural(selectedUsers.size, 'sélectionné')}.`}
+          footer={
+            <div className="workspace-actions">
+              <button type="button" onClick={closeBulkRole} disabled={bulkActionLoading} className="workspace-button secondary">
+                Annuler
+              </button>
+              <button type="button" onClick={handleBulkChangeRole} disabled={!bulkNewRole || bulkActionLoading} className="workspace-button">
+                {bulkActionLoading ? <><FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" /> Application…</> : 'Appliquer'}
+              </button>
+            </div>
+          }
+        >
+          <div className="staff-field">
+            <label className="staff-label" htmlFor={`${uid}-bulkrole`}>Nouveau rôle</label>
+            <select
+              id={`${uid}-bulkrole`}
+              data-autofocus
+              value={bulkNewRole}
+              onChange={(e) => setBulkNewRole((e.target.value || '') as Role | '')}
+              className="staff-select"
+            >
+              <option value="">Sélectionner un rôle</option>
+              {Object.values(Role)
+                .filter(r => r !== Role.SUPER_ADMIN && (r !== Role.DIRECTEUR_GENERAL || !existingDG))
+                .map(role => (
+                  <option key={role} value={role}>{roleLabel(role)}</option>
+                ))}
+            </select>
+            {bulkNewRole && <p className="staff-hint">{ROLE_META[bulkNewRole].description}</p>}
+          </div>
+        </AccessibleDialog>
+      )}
+
+      {/* Fiche détaillée */}
       {showResumeModal && selectedUserForResume && (
-        <UsersPortal>
-          <div
-            className="fixed inset-0 z-[50000] flex items-center justify-center bg-slate-900/50 backdrop-blur-md p-4"
-            onClick={() => { setShowResumeModal(false); setSelectedUserForResume(null); }}
-          >
-            <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200/80 max-h-[90vh] overflow-hidden flex flex-col animate-slideIn" onClick={(e) => e.stopPropagation()}>
-              <div className="flex items-center justify-between px-6 py-5 bg-gradient-to-r from-blue-600 to-blue-700 rounded-t-2xl">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center">
-                    <FontAwesomeIcon icon={faUser} className="w-6 h-6 text-white" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-bold text-white tracking-tight">Détails de l'utilisateur</h2>
-                    <p className="text-sm text-blue-100 mt-0.5">Informations et actions</p>
-                  </div>
-                </div>
+        <AccessibleDialog
+          onClose={closeResume}
+          icon={<FontAwesomeIcon icon={faUser} />}
+          title={selectedUserForResume.nom}
+          description={selectedUserForResume.email}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={async () => {
+                  const deleted = await handleDelete(selectedUserForResume.id, selectedUserForResume.nom);
+                  if (deleted) closeResume();
+                }}
+                className="workspace-button staff-btn-danger"
+              >
+                <FontAwesomeIcon icon={faTrash} aria-hidden="true" />
+                Supprimer
+              </button>
+              <div className="workspace-actions">
                 <button
-                  onClick={() => { setShowResumeModal(false); setSelectedUserForResume(null); }}
-                  className="w-10 h-10 rounded-xl text-white/80 hover:text-white hover:bg-white/15 flex items-center justify-center transition-colors"
-                  title="Fermer"
+                  type="button"
+                  onClick={() => { handleToggleActive(selectedUserForResume.id, selectedUserForResume.actif); closeResume(); }}
+                  className="workspace-button secondary"
                 >
-                  <FontAwesomeIcon icon={faTimes} className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto p-6 space-y-6">
-                <div className="flex items-center gap-4">
-                  <div className={`w-16 h-16 rounded-2xl bg-gradient-to-br ${getRoleColor(selectedUserForResume.role)} flex items-center justify-center text-white font-bold text-xl shadow-lg flex-shrink-0`}>
-                    {selectedUserForResume.nom.charAt(0).toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-lg font-bold text-slate-900">{selectedUserForResume.nom}</h3>
-                    <p className="text-slate-600 text-sm mt-0.5">{selectedUserForResume.email}</p>
-                    <span className={`inline-flex items-center mt-2 px-2.5 py-1 text-xs font-bold rounded-lg border ${getRoleBadgeStyle(selectedUserForResume.role)}`}>
-                      {selectedUserForResume.role.replace('_', ' ')}
-                    </span>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="bg-slate-50 rounded-xl p-4 border border-slate-100">
-                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">Direction</span>
-                    <p className="text-slate-900 mt-2 font-semibold text-sm">{selectedUserForResume.direction || '—'}</p>
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-4 border border-slate-100">
-                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">Service</span>
-                    <p className="text-slate-900 mt-2 font-semibold text-sm">{selectedUserForResume.service || '—'}</p>
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-4 border border-slate-100">
-                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">Statut</span>
-                    <span className={`inline-flex items-center gap-2 mt-2 px-2.5 py-1 text-xs font-bold rounded-lg ${
-                      selectedUserForResume.actif ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-slate-100 text-slate-600 border border-slate-200'
-                    }`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${selectedUserForResume.actif ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
-                      {selectedUserForResume.actif ? 'Actif' : 'Inactif'}
-                    </span>
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-4 border border-slate-100">
-                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">Créé le</span>
-                    <p className="text-slate-900 mt-2 font-semibold text-sm">
-                      {selectedUserForResume.dateCreation
-                        ? new Date(selectedUserForResume.dateCreation).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })
-                        : '—'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center justify-end gap-2 px-6 py-4 border-t border-slate-200 bg-slate-50/80">
-                <button onClick={() => { setShowResumeModal(false); setSelectedUserForResume(null); }} className="px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 shadow-sm">
-                  Fermer
-                </button>
-                <button onClick={() => { handleEdit(selectedUserForResume); setShowResumeModal(false); setSelectedUserForResume(null); }} className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-blue-700 rounded-xl hover:from-blue-700 shadow-lg shadow-blue-500/25 border border-blue-500/20">
-                  <FontAwesomeIcon icon={faEdit} className="w-3.5 h-3.5" />
-                  Modifier
-                </button>
-                <button onClick={() => { handleToggleActive(selectedUserForResume.id, selectedUserForResume.actif); setShowResumeModal(false); setSelectedUserForResume(null); }} className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-amber-200 rounded-xl hover:bg-amber-50 text-amber-700">
-                  <FontAwesomeIcon icon={selectedUserForResume.actif ? faToggleOff : faToggleOn} className="w-3.5 h-3.5" />
+                  <FontAwesomeIcon icon={selectedUserForResume.actif ? faToggleOff : faToggleOn} aria-hidden="true" />
                   {selectedUserForResume.actif ? 'Désactiver' : 'Activer'}
                 </button>
-                <button onClick={() => { if (window.confirm(`Supprimer l'utilisateur ${selectedUserForResume.nom} ?`)) { handleDelete(selectedUserForResume.id); setShowResumeModal(false); setSelectedUserForResume(null); } }} className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-red-600 rounded-xl hover:bg-red-700 border border-red-500/20">
-                  <FontAwesomeIcon icon={faTrash} className="w-3.5 h-3.5" />
-                  Supprimer
+                <button
+                  type="button"
+                  data-autofocus
+                  onClick={() => { handleEdit(selectedUserForResume); closeResume(); }}
+                  className="workspace-button"
+                >
+                  <FontAwesomeIcon icon={faEdit} aria-hidden="true" />
+                  Modifier
                 </button>
               </div>
+            </>
+          }
+        >
+          <div className="staff-form">
+            <div className="staff-person">
+              <span className="staff-avatar staff-avatar--lg" data-role={selectedUserForResume.role} aria-hidden="true">
+                {initials(selectedUserForResume.nom)}
+              </span>
+              <div className="staff-meta">
+                {renderRoleBadge(selectedUserForResume.role)}
+                {renderStatus(selectedUserForResume.actif)}
+                {selectedUserForResume.estSecrétaireDG && <span className="staff-flag">Secrétaire du DG</span>}
+              </div>
             </div>
+
+            <dl className="staff-detail-grid">
+              <div>
+                <dt>Direction</dt>
+                <dd>{selectedUserForResume.direction || '—'}</dd>
+              </div>
+              <div>
+                <dt>Service</dt>
+                <dd>{selectedUserForResume.service || '—'}</dd>
+              </div>
+              {selectedUserForResume.entiteId && (
+                <div className="is-wide">
+                  <dt>Place dans l’organigramme</dt>
+                  <dd>
+                    {entiteOrganisationnelleService
+                      .getEntityHierarchy(selectedUserForResume.entiteId)
+                      .map((e) => e.nom)
+                      .join(' → ') || '—'}
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>Statut</dt>
+                <dd>{selectedUserForResume.actif ? 'Actif' : 'Inactif'}</dd>
+              </div>
+              <div>
+                <dt>Créé le</dt>
+                <dd>{formatDate(selectedUserForResume.dateCreation)}</dd>
+              </div>
+            </dl>
+
+            {/* Suivi de la performance */}
+            <section aria-labelledby={`${uid}-perf`}>
+              <h3 id={`${uid}-perf`} className="staff-section-title">
+                <FontAwesomeIcon icon={faChartLine} aria-hidden="true" /> Suivi du traitement des dossiers
+              </h3>
+              {!laravelApiService.isConfigured() ? (
+                <p className="staff-hint">Le suivi nécessite la connexion à l’API.</p>
+              ) : progressState === 'error' ? (
+                <p className="staff-hint">Le suivi des dossiers est indisponible pour le moment.</p>
+              ) : !resumeProgress || resumeProgress.assigned === 0 ? (
+                <p className="staff-hint">{progressState === 'loading' ? 'Chargement du suivi…' : 'Aucun dossier confié dans votre périmètre.'}</p>
+              ) : (
+                <>
+                  <div className="staff-perf">
+                    <div className="staff-perf-rate">
+                      <strong>{resumeProgress.performance != null ? `${resumeProgress.performance} %` : '—'}</strong>
+                      <span>taux de traitement</span>
+                      <progress value={resumeProgress.performance || 0} max={100} aria-label="Taux de traitement" />
+                      <small>Dossiers traités ou archivés ÷ dossiers confiés</small>
+                    </div>
+                    <dl className="staff-perf-grid">
+                      <div><dt>Confiés</dt><dd>{resumeProgress.assigned}</dd></div>
+                      <div><dt>Traités</dt><dd>{resumeProgress.processed}</dd></div>
+                      <div><dt>À terminer</dt><dd>{resumeProgress.remaining}</dd></div>
+                      <div><dt>En cours</dt><dd>{resumeProgress.current}</dd></div>
+                      <div className={resumeProgress.late > 0 ? 'is-late' : undefined}><dt>En retard</dt><dd>{resumeProgress.late}</dd></div>
+                      <div className={resumeProgress.blocked > 0 ? 'is-blocked' : undefined}><dt>Bloqués</dt><dd>{resumeProgress.blocked}</dd></div>
+                    </dl>
+                  </div>
+
+                  <h4 className="staff-subtitle">Dossiers</h4>
+                  {dossiersError ? (
+                    <p className="staff-hint">{dossiersError}</p>
+                  ) : !personDossiers ? (
+                    <p className="staff-hint" role="status">Chargement des dossiers…</p>
+                  ) : personDossiers.items.length === 0 ? (
+                    <p className="staff-hint">Aucun dossier à afficher.</p>
+                  ) : (
+                    <>
+                      <ul className="staff-dossiers">
+                        {personDossiers.items.map((d) => (
+                          <li key={`${d.courrierId}-${d.step ?? ''}`} className={d.isBlocked ? 'is-blocked' : d.isLate ? 'is-late' : undefined}>
+                            <div className="staff-dossier-head">
+                              <span className="staff-dossier-ref">{d.reference || '—'}</span>
+                              {d.isBlocked && <span className="staff-alert staff-alert--blocked">Bloqué</span>}
+                              {!d.isBlocked && d.isLate && <span className="staff-alert staff-alert--late">En retard</span>}
+                            </div>
+                            <p className="staff-dossier-subject">{d.objet || 'Sans objet'}</p>
+                            <p className="staff-dossier-meta">
+                              {DOSSIER_STATE_LABELS[d.state] || d.state}
+                              {d.step ? ` · ${d.step}` : ''}
+                              {d.deadline ? ` · échéance ${formatDate(d.deadline)}` : ''}
+                              {d.totalSteps > 0 ? ` · ${d.completedSteps}/${d.totalSteps} étapes` : ''}
+                            </p>
+                            {d.isBlocked && d.reason && <p className="staff-dossier-reason">Motif : {d.reason}</p>}
+                          </li>
+                        ))}
+                      </ul>
+                      {personDossiers.pagination.pages > 1 && (
+                        <div className="staff-dossiers-nav">
+                          <button type="button" className="workspace-button secondary" disabled={dossiersPage <= 1} onClick={() => setDossiersPage((p) => Math.max(1, p - 1))}>
+                            <FontAwesomeIcon icon={faChevronLeft} aria-hidden="true" /> Précédents
+                          </button>
+                          <span>Page {personDossiers.pagination.page} sur {personDossiers.pagination.pages} · {personDossiers.pagination.total} dossiers</span>
+                          <button type="button" className="workspace-button secondary" disabled={dossiersPage >= personDossiers.pagination.pages} onClick={() => setDossiersPage((p) => p + 1)}>
+                            Suivants <FontAwesomeIcon icon={faChevronRight} aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </section>
           </div>
-        </UsersPortal>
+        </AccessibleDialog>
       )}
 
-      {/* Modal Génération — charte */}
+      {/* Fenêtre de génération de comptes de test */}
       {showGenerateModal && (
-        <UsersPortal>
-          <div className="fixed inset-0 z-[50000] flex items-center justify-center bg-slate-900/50 backdrop-blur-md p-4" onClick={() => { if (!generating) setShowGenerateModal(false); }}>
-            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200/80 overflow-hidden animate-slideIn" onClick={(e) => e.stopPropagation()}>
-              <div className="flex items-center justify-between px-6 py-5 bg-gradient-to-r from-emerald-600 to-emerald-700 rounded-t-2xl">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center">
-                    <FontAwesomeIcon icon={faUsers} className="w-6 h-6 text-white" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-bold text-white tracking-tight">Générer des utilisateurs</h2>
-                    <p className="text-sm text-emerald-100 mt-0.5">Répartition sur les entités</p>
-                  </div>
-                </div>
-                <button onClick={() => { if (!generating) setShowGenerateModal(false); }} disabled={generating} className="w-10 h-10 rounded-xl text-white/80 hover:text-white hover:bg-white/15 flex items-center justify-center transition-colors disabled:opacity-50" title="Fermer">
-                  <FontAwesomeIcon icon={faTimes} className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="p-6 space-y-5">
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-2">Nombre d'utilisateurs</label>
-                  <input type="number" min={1} max={1000} value={generateCount} onChange={(e) => setGenerateCount(Math.max(1, Math.min(1000, parseInt(e.target.value) || 1)))} disabled={generating} className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-slate-900 focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:opacity-50 shadow-sm" />
-                  <p className="text-xs text-slate-500 mt-2">Répartition automatique sur directions, services, divisions, bureaux et cellules.</p>
-                </div>
-                <div className="bg-blue-50 border border-blue-100 rounded-xl p-4">
-                  <div className="flex items-start gap-3">
-                    <FontAwesomeIcon icon={faInfoCircle} className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" />
-                    <div className="text-sm text-blue-800">
-                      <p className="font-semibold mb-1">Répartition :</p>
-                      <ul className="list-disc list-inside space-y-1 text-blue-700 text-xs">
-                        <li>20% DIRECTEUR</li>
-                        <li>30% CHEF_SERVICE</li>
-                        <li>50% AGENT</li>
-                      </ul>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-slate-200 bg-slate-50/80">
-                <button onClick={() => { if (!generating) setShowGenerateModal(false); }} disabled={generating} className="px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 shadow-sm disabled:opacity-50">
-                  Annuler
-                </button>
-                <button onClick={async () => { setGenerating(true); try { const result = await adminService.generateTestUsers(generateCount); alert(`✅ ${result.created} utilisateurs créés${result.errors > 0 ? `\n⚠️ ${result.errors} erreurs` : ''}`); loadUsers(); setShowGenerateModal(false); setGenerateCount(300); } catch (e) { console.error(e); alert('Erreur lors de la génération'); } finally { setGenerating(false); } }} disabled={generating} className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-emerald-600 to-emerald-700 rounded-xl hover:from-emerald-700 shadow-lg shadow-emerald-500/25 border border-emerald-500/20 disabled:opacity-50 disabled:cursor-not-allowed">
-                  {generating ? <><FontAwesomeIcon icon={faSpinner} className="w-4 h-4 animate-spin" /> Génération…</> : <><FontAwesomeIcon icon={faUserPlus} className="w-3.5 h-3.5" /> Générer {generateCount}</>}
-                </button>
+        <AccessibleDialog
+          size="md"
+          onClose={closeGenerate}
+          closeDisabled={generating}
+          icon={<FontAwesomeIcon icon={faFlask} />}
+          title="Générer des comptes de test"
+          description="Répartition automatique sur les entités de l’organigramme."
+          footer={
+            <div className="workspace-actions">
+              <button type="button" onClick={closeGenerate} disabled={generating} className="workspace-button secondary">
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setGenerating(true);
+                  try {
+                    const result = await adminService.generateTestUsers(generateCount);
+                    alert(`✅ ${result.created} utilisateurs créés${result.errors > 0 ? `\n⚠️ ${result.errors} erreurs` : ''}`);
+                    loadUsers();
+                    setShowGenerateModal(false);
+                    setGenerateAck(false);
+                    setGenerateCount(300);
+                  } catch (e) {
+                    console.error(e);
+                    alert('Erreur lors de la génération');
+                  } finally {
+                    setGenerating(false);
+                  }
+                }}
+                disabled={generating || !generateAck}
+                className="workspace-button"
+              >
+                {generating
+                  ? <><FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" /> Génération…</>
+                  : <><FontAwesomeIcon icon={faUserPlus} aria-hidden="true" /> Générer {generateCount}</>}
+              </button>
+            </div>
+          }
+        >
+          <div className="staff-form">
+            <p className="staff-callout staff-callout--warning">
+              <FontAwesomeIcon icon={faTriangleExclamation} aria-hidden="true" />
+              <span>
+                Les comptes sont créés dans la <strong>base de données réelle</strong> de l’application : ils apparaîtront dans l’annuaire et l’organigramme. À réserver aux environnements de test.
+              </span>
+            </p>
+            <div className="staff-field">
+              <label className="staff-label" htmlFor={`${uid}-gencount`}>Nombre de comptes (1 à 1 000)</label>
+              <input
+                id={`${uid}-gencount`}
+                type="number"
+                min={1}
+                max={1000}
+                value={generateCount}
+                onChange={(e) => setGenerateCount(Math.max(1, Math.min(1000, parseInt(e.target.value) || 1)))}
+                disabled={generating}
+                className="staff-input"
+              />
+              <p className="staff-hint">Répartition automatique sur directions, services, divisions, bureaux et cellules.</p>
+            </div>
+            <div className="staff-callout staff-callout--info">
+              <FontAwesomeIcon icon={faInfoCircle} aria-hidden="true" />
+              <div>
+                <strong>Répartition des rôles</strong>
+                <ul>
+                  <li>20 % Directeur</li>
+                  <li>30 % Chef de service</li>
+                  <li>50 % Agent</li>
+                </ul>
               </div>
             </div>
+            <label className="staff-toggle" htmlFor={`${uid}-genack`}>
+              <span>
+                <strong>Je confirme vouloir créer {generateCount} comptes</strong>
+                <span className="staff-hint">Cette confirmation active le bouton « Générer ».</span>
+              </span>
+              <input
+                id={`${uid}-genack`}
+                type="checkbox"
+                checked={generateAck}
+                onChange={(e) => setGenerateAck(e.target.checked)}
+                disabled={generating}
+                className="staff-checkbox"
+              />
+            </label>
           </div>
-        </UsersPortal>
+        </AccessibleDialog>
       )}
     </div>
   );
