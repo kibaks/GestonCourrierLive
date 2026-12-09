@@ -656,7 +656,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             transform: 'translateZ(0)',
             isolation: 'isolate'
           }}>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2 sm:gap-4 min-w-0">
               <button
                 aria-label="Ouvrir la navigation" aria-expanded={sidebarOpen} aria-controls="primary-navigation"
                 onClick={() => setSidebarOpen(true)}
@@ -664,7 +664,13 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               >
                 <FontAwesomeIcon icon={faBars} className="w-5 h-5" />
               </button>
-              
+
+              {/* Logo visible sur téléphone et tablette (la barre latérale est alors masquée) */}
+              <Link to="/dashboard" className="lg:hidden flex items-center gap-2.5 min-h-[44px] rounded-xl" aria-label="GestionCourriers — tableau de bord">
+                <BrandMark size={36} className="gc-sidebar-mark"/>
+                <span className="md:hidden text-base font-bold text-surface-900 tracking-tight leading-tight" aria-hidden="true">GestionCourriers</span>
+              </Link>
+
               <div className="hidden md:block">
                 <h2 className="text-xl font-bold text-surface-900 tracking-tight">
                   {pageTitle}
