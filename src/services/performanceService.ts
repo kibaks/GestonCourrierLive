@@ -15,6 +15,17 @@ export async function fetchTasks(signal?: AbortSignal): Promise<PerfTask[]> {
   const json = await res.json();
   const list: unknown[] = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
   const now = Date.now();
-  return list.map((r) => parseTask(r as Record<string, unknown>, now)).filter((t): t is PerfTask => !!t);
+  // Une tâche mal formée est ignorée au lieu de rendre tout le suivi indisponible.
+  const tasks: PerfTask[] = [];
+  for (const r of list) {
+    if (!r || typeof r !== 'object') continue;
+    try {
+      const t = parseTask(r as Record<string, unknown>, now);
+      if (t) tasks.push(t);
+    } catch (e) {
+      console.warn('[Performance] tâche ignorée :', e);
+    }
+  }
+  return tasks;
 }
 
