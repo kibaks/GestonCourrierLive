@@ -10,25 +10,27 @@ const ICONS: Record<InboxTab, IconDefinition> = {
   'a-orienter': faShareFromSquare, 'en-cours': faHourglassHalf, termines: faCircleCheck,
 };
 
-type Props = { value: InboxTab; counts: Record<InboxTab, number>; onChange: (tab: InboxTab) => void; controls?: string };
+type Props = { value: InboxTab; counts: Record<InboxTab, number>; onChange: (tab: InboxTab) => void; controls?: string; hide?: InboxTab[] };
 
 /** Barre d'onglets façon Gmail ; flèches gauche/droite, Début et Fin pour naviguer au clavier. */
-export default function CourrierInboxTabs({ value, counts, onChange, controls }: Props) {
+export default function CourrierInboxTabs({ value, counts, onChange, controls, hide = [] }: Props) {
+  const tabs = INBOX_TABS.filter(tab => !hide.includes(tab.id));
+  const current = tabs.some(tab => tab.id === value) ? value : 'tous';
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const move = (event: React.KeyboardEvent, index: number) => {
-    const last = INBOX_TABS.length - 1;
+    const last = tabs.length - 1;
     const next = event.key === 'ArrowRight' ? (index === last ? 0 : index + 1)
       : event.key === 'ArrowLeft' ? (index === 0 ? last : index - 1)
       : event.key === 'Home' ? 0 : event.key === 'End' ? last : -1;
     if (next < 0) return;
     event.preventDefault();
-    onChange(INBOX_TABS[next].id);
+    onChange(tabs[next].id);
     refs.current[next]?.focus();
   };
   return (
     <div className="courrier-inbox-tabs" role="tablist" aria-label="Vues des courriers">
-      {INBOX_TABS.map((tab, index) => {
-        const active = tab.id === value;
+      {tabs.map((tab, index) => {
+        const active = tab.id === current;
         const count = counts[tab.id] ?? 0;
         return (
           <button

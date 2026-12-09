@@ -926,6 +926,11 @@ const ListeCourriers: React.FC = () => {
             });
             if (foundOpt) return foundOpt;
           }
+          // Curseur d'urgence (1 à 5 par défaut) : lire la valeur sur l'échelle du champ, pas comme un rang 0-3.
+          if (isUrgencyField(candidate)) {
+            const gauge = urgencyGauge(val, candidate);
+            if (gauge) return gauge.label;
+          }
           return val;
         }
       }
@@ -1028,10 +1033,12 @@ const ListeCourriers: React.FC = () => {
   const inboxCounts = useMemo(() => countInboxTabs(baseFilteredCourriers, isCourrierUrgent),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [baseFilteredCourriers, formConfig]);
+  // Sans suivi de lecture côté serveur (aucun courrier n'a d'état lu/non lu), l'onglet « Non lus » n'a pas de sens.
+  const readTracked = useMemo(() => baseFilteredCourriers.some(c => typeof c.isRead === 'boolean'), [baseFilteredCourriers]);
   const filteredCourriers = useMemo(
-    () => inboxTab === 'tous' ? baseFilteredCourriers : baseFilteredCourriers.filter(c => matchesInboxTab(c, inboxTab, isCourrierUrgent(c))),
+    () => inboxTab === 'tous' || (inboxTab === 'non-lus' && !readTracked) ? baseFilteredCourriers : baseFilteredCourriers.filter(c => matchesInboxTab(c, inboxTab, isCourrierUrgent(c))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [baseFilteredCourriers, inboxTab, formConfig]);
+    [baseFilteredCourriers, inboxTab, formConfig, readTracked]);
 
   const getPrioriteLabel = (priorite: Priorite | string | null | undefined): string => {
     if (!priorite) return 'Priorité inconnue';
@@ -9520,7 +9527,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
 
       {/* Tableau liste des courriers — présentation améliorée */}
       <div ref={courrierListRef} className="bg-white rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-200/80 overflow-hidden">
-        <CourrierInboxTabs value={inboxTab} counts={inboxCounts} onChange={setInboxTab} />
+        <CourrierInboxTabs value={inboxTab} counts={inboxCounts} onChange={setInboxTab} hide={readTracked ? [] : ['non-lus']} />
         {(user?.role === Role.SECRETAIRE || user?.role === Role.SUPER_ADMIN) && selectedCourriers.size === 0 && <details className="courrier-help"><summary><FontAwesomeIcon icon={faInfoCircle}/> Comment orienter un courrier ?</summary><p>Cochez les courriers concernés pour afficher les actions groupées, ou ouvrez le menu ⋮ d’une ligne pour orienter un courrier.</p><p>Les actions proposées dépendent de votre rôle et de votre direction.</p></details>}
         {/* Popout de chargement pour les opérations CRUD */}
         {(loadingOperations.insert || loadingOperations.delete || loadingOperations.update) && (
