@@ -43,7 +43,12 @@ export default function CourrierLifecycle({ courrier, urgency, canConfigure }: P
   let deadline: { text: string; tone: string } | null = null;
   if (finished) deadline = { text: currentIndex === 4 ? 'Cycle terminé' : 'Traité', tone: 'is-done' };
   else if (plan?.late) deadline = { text: `En retard de ${elapsedLabel(plan.dueAt.getTime(), now)}`, tone: 'is-late' };
-  else if (plan) deadline = { text: `Échéance ${formatDate(plan.dueAt, true)}`, tone: 'is-ontime' };
+  else if (plan) {
+    const overdue = plan.phases.find(phase => phase.state === 'current' && phase.deadline.getTime() < now);
+    deadline = overdue
+      ? { text: `${overdue.label} : en retard de ${elapsedLabel(overdue.deadline.getTime(), now)}`, tone: 'is-late' }
+      : { text: `Échéance ${formatDate(plan.dueAt, true)}`, tone: 'is-ontime' };
+  }
 
   return (
     <section className="clc" aria-labelledby="clc-title">
@@ -75,7 +80,7 @@ export default function CourrierLifecycle({ courrier, urgency, canConfigure }: P
         <div className="clc-procedure">
           <div className="clc-procedure-head">
             <p><span>Procédure appliquée</span><strong>{procedure.nom}</strong></p>
-            <p className="clc-procedure-total">Délai prévu <strong>{hoursLabel(plan.totalHours)}</strong> · {URGENCY_LABEL[urgency]}</p>
+            <p className="clc-procedure-total">Délai prévu <strong>{hoursLabel(plan.totalHours)}</strong> · {URGENCY_LABEL[urgency]} · fin prévue le {formatDate(plan.dueAt, true)}</p>
           </div>
           <ol className="clc-phases">
             {plan.phases.map(phase => {
