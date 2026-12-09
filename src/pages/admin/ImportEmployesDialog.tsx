@@ -85,7 +85,8 @@ const splitCsvLine = (line: string, sep: string): string[] => {
 
 async function readTable(file: File): Promise<string[][]> {
   if (/\.csv$/i.test(file.name) || file.type === 'text/csv') {
-    const text = (await file.text()).replace(/^﻿/, '');
+    const raw = await file.text();
+    const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw; // retire le BOM UTF-8
     const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
     const sep = (lines[0]?.split(';').length ?? 0) >= (lines[0]?.split(',').length ?? 0) ? ';' : ',';
     return lines.map((l) => splitCsvLine(l, sep).map((v) => v.trim()));
