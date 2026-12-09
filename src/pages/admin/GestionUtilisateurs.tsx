@@ -11,7 +11,7 @@ import FiltersDrawer from './employes/FiltersDrawer';
 import CleanupDrawer from './employes/CleanupDrawer';
 import ConfirmDialog, { ConfirmOptions } from './employes/ConfirmDialog';
 import PerformanceReport, { LiveBadge, PersonPerformance, useNow } from './employes/PerformanceReport';
-import { Meter, TrendMeter } from './employes/charts';
+import { PerfBar, TrendMeter } from './employes/charts';
 import { useLiveTasks, relativeTime } from './employes/useLiveTasks';
 import { EMPTY_FILTERS, EmployeeFilters, countActiveFilters, filterChips, isTestAccount, matchesFilters } from './employes/filters';
 import { byPerson, formatDelay, trendByPerson } from '../../services/performanceService';
@@ -693,6 +693,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
     </span>
   );
 
+  const userName = (id: string) => users.find((x) => x.id === id)?.nom ?? 'cet employé';
   const renderSuivi = (userId: string) => {
     if (!progressAvailable) {
       return <span className="ui-muted">{live.state === 'loading' ? 'Chargement…' : '—'}</span>;
@@ -701,7 +702,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
     if (!p || p.assigned === 0) return <span className="ui-muted">Aucune tâche</span>;
     return (
       <div className="emp-suivi">
-        <Meter value={p.responseRate} label="Taux de réponse" />
+        <PerfBar perf={p} name={userName(userId)} compact />
         <div className="emp-suivi-meta">
           <span>{p.answered}/{p.assigned} répondues</span>
           {p.late > 0 && <span className="ui-badge ui-badge--warn">{p.late} en retard</span>}
@@ -1290,6 +1291,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
                         <div><strong>{p?.responseRate == null ? '—' : `${p.responseRate} %`}</strong><span>Réponse</span></div>
                         <div className={p?.late ? 'is-warn' : ''}><strong>{p?.late ?? (progressAvailable ? 0 : '—')}</strong><span>En retard</span></div>
                       </div>
+                      {progressAvailable && <PerfBar perf={p} name={u.nom} />}
                       {progressAvailable && (() => {
                         const t = trendByUser.get(u.id);
                         return <TrendMeter current={t?.current ?? null} previous={t?.previous ?? null} delta={t?.delta ?? null} months={TREND_MONTHS} name={u.nom} />;
@@ -1330,6 +1332,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
                               <button type="button" className="ui-person-name" onClick={(e) => { e.stopPropagation(); openResume(u); }}>{u.nom}</button>
                               <span className="ui-person-sub">{u.email}</span>
                               <span className="emp-inline-role">{renderRoleBadge(u.role)}</span>
+                              {progressAvailable && <span className="emp-inline-perf"><PerfBar perf={perfByUser.get(u.id)} name={u.nom} compact /></span>}
                             </div>
                             {u.estSecrétaireDG && <span className="ui-badge ui-badge--accent emp-hide-sm">Secrétaire du DG</span>}
                           </div>

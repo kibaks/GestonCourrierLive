@@ -246,6 +246,8 @@ button.emp-kpi.is-active { border-color: var(--brand); box-shadow: 0 0 0 1px var
 .emp-hover-action { opacity: 0; }
 .emp-table tbody tr:hover .emp-hover-action, .emp-hover-action:focus-visible { opacity: 1; }
 .emp-inline-role { display: none; margin-top: 4px; }
+/* Sur téléphone, la colonne « Réponse aux tâches » est masquée : la barre passe sous le nom. */
+.emp-inline-perf { display: none; margin-top: 6px; width: 200px; max-width: 100%; }
 .emp-assign { display: flex; flex-direction: column; min-width: 0; max-width: 300px; font-size: 13.5px; }
 .emp-assign > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .emp-assign > span:first-child { font-weight: 550; color: var(--ink-2); }
@@ -276,6 +278,33 @@ button.emp-kpi.is-active { border-color: var(--brand); box-shadow: 0 0 0 1px var
 .emp-card-stats strong { font-size: 16px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
 .emp-card-stats span { font-size: 11.5px; color: var(--muted); }
 .emp-card-stats .is-warn strong { color: var(--warn); }
+.emp-perfbar { display: flex; flex-direction: column; gap: 6px; }
+.emp-perfbar-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.emp-perfbar-head > span { font-size: 12px; font-weight: 600; color: var(--muted); }
+.emp-perfbar-head strong { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.emp-perfbar-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.emp-perfbar.is-bon .emp-perfbar-dot { background: var(--ok); }
+.emp-perfbar.is-moyen .emp-perfbar-dot { background: #d97706; }
+.emp-perfbar.is-faible .emp-perfbar-dot { background: var(--danger); }
+.emp-perfbar.is-bon .emp-perfbar-head strong { color: var(--ok); }
+.emp-perfbar.is-moyen .emp-perfbar-head strong { color: var(--warn); }
+.emp-perfbar.is-faible .emp-perfbar-head strong { color: var(--danger-2); }
+.emp-perfbar.is-aucun .emp-perfbar-head strong { color: var(--muted); font-weight: 600; }
+/* Segments séparés par un liseré de 2 px pour rester lisibles sans la couleur. */
+.emp-perfbar-track { display: flex; gap: 2px; height: 8px; border-radius: 999px; background: #e8edf4; overflow: hidden; }
+.emp-perfbar-track > span { height: 100%; min-width: 3px; transition: width .4s cubic-bezier(.2, .8, .2, 1); }
+.emp-perfbar-track > span:first-child { border-radius: 999px 0 0 999px; }
+.emp-perfbar-track > span:last-child { border-radius: 0 999px 999px 0; }
+.emp-perfbar-track > span:only-child { border-radius: 999px; }
+.emp-perfbar-track .seg-answered { background: #0d9488; }
+.emp-perfbar-track .seg-pending { background: #93a4bd; }
+.emp-perfbar-track .seg-late { background: #d97706; background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.35) 0 2px, transparent 2px 5px); }
+.emp-perfbar-track .seg-rejected { background: #b91c1c; }
+.emp-perfbar-foot { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.emp-perfbar.is-compact { gap: 4px; }
+.emp-perfbar.is-compact .emp-perfbar-head > span { display: none; }
+.emp-perfbar.is-compact .emp-perfbar-track { height: 6px; }
+.emp-card .emp-perfbar { padding-top: 2px; }
 .emp-trend { display: flex; flex-direction: column; gap: 6px; }
 .emp-trend-head, .emp-trend-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .emp-trend-head > span { font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -605,6 +634,7 @@ button.emp-kpi.is-active { border-color: var(--brand); box-shadow: 0 0 0 1px var
   .emp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .emp-kpis > :first-child { grid-column: 1 / -1; }
   .emp-col-suivi { display: none; }
+  .emp-inline-perf { display: block; }
   .emp-toolbar { padding: 12px; }
   .ui-search { max-width: none; flex-basis: 100%; }
   .emp-toolbar { display: grid; grid-template-columns: auto minmax(0, 1fr); }
@@ -648,6 +678,6 @@ button.emp-kpi.is-active { border-color: var(--brand); box-shadow: 0 0 0 1px var
 @media (prefers-reduced-motion: reduce) {
   .staff-dialog, .staff-dialog-backdrop, .ui-menu-list, .emp-bulkbar, .emp-toast { animation: none !important; }
   .pf-live-dot::after { animation: none; display: none; }
-  .emp-card, .emp-kpi, .pf-meter-fill, .emp-trend-fill, .staff-switch, .staff-switch::after { transition: none; }
+  .emp-card, .emp-kpi, .pf-meter-fill, .emp-trend-fill, .emp-perfbar-track > span, .staff-switch, .staff-switch::after { transition: none; }
   .emp-card:hover { transform: none; }
 }

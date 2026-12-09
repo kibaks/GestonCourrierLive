@@ -1,5 +1,6 @@
 import {courrierStatusLabel, courrierCycleStatuses, matchesCourrierStatus, canOrientListedCourrier} from '../utils/courrierStatus';
 import CourrierDrawer from '../components/courriers/CourrierDrawer';
+import CourrierDrawerDocuments from '../components/courriers/CourrierDrawerDocuments';
 import { markCourrierRead, COURRIER_READ_EVENT } from '../services/courrierReadService';
 import CourrierSummary, { CourrierCorrespondents } from '../components/courriers/CourrierSummary';
 import { courrierReferences, courrierSearchReferences } from '../utils/courrierReferences';
@@ -13652,57 +13653,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                   </div>
                 );
               })()}
-              <div className="pt-4 border-t">
-                <label className="text-sm font-medium text-gray-500">Fichiers et catégories</label>
-                <p className="text-gray-900 mt-2">
-                  {(() => {
-                    // Priorité 1: dossiersFichiers (détail complet si déjà chargé)
-                    const df = dossiersFichiers.get(selectedCourrierForResume.id);
-                    if (df && df.length > 0) {
-                      const nbCategories = df.filter(item => item.type === 'categorie').length;
-                      const nbFichiers = df.filter(item => item.type === 'fichier').length;
-                      return (
-                        <span className="inline-flex items-center gap-3">
-                          {nbCategories > 0 && (
-                            <span className="inline-flex items-center gap-1">
-                              <FontAwesomeIcon icon={faFolder} className="text-yellow-500" />
-                              {nbCategories} catégorie{nbCategories > 1 ? 's' : ''}
-                            </span>
-                          )}
-                          {nbFichiers > 0 && (
-                            <span className="inline-flex items-center gap-1">
-                              <FontAwesomeIcon icon={faFile} className="text-blue-500" />
-                              {nbFichiers} fichier{nbFichiers > 1 ? 's' : ''}
-                            </span>
-                          )}
-                        </span>
-                      );
-                    }
-                    // Priorité 2: filesCounts (données rapides chargées au démarrage)
-                    const count = filesCounts.get(selectedCourrierForResume.id);
-                    if (count && (count.nbFichiers > 0 || count.nbCategories > 0)) {
-                      return (
-                        <span className="inline-flex items-center gap-3">
-                          {count.nbCategories > 0 && (
-                            <span className="inline-flex items-center gap-1">
-                              <FontAwesomeIcon icon={faFolder} className="text-yellow-500" />
-                              {count.nbCategories} catégorie{count.nbCategories > 1 ? 's' : ''}
-                            </span>
-                          )}
-                          {count.nbFichiers > 0 && (
-                            <span className="inline-flex items-center gap-1">
-                              <FontAwesomeIcon icon={faFile} className="text-blue-500" />
-                              {count.nbFichiers} fichier{count.nbFichiers > 1 ? 's' : ''}
-                            </span>
-                          )}
-                        </span>
-                      );
-                    }
-                    // Aucune donnée
-                    return 'Aucun document';
-                  })()}
-                </p>
-              </div>
+              <CourrierDrawerDocuments key={selectedCourrierForResume.id} courrierId={selectedCourrierForResume.id} />
               {/* Schéma des annotations */}
               {workflowsForPreview.length > 0 && (
                 <div className="pt-4 border-t border-dashed border-gray-200">
