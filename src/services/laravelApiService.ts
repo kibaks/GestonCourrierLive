@@ -1106,26 +1106,6 @@ class LaravelApiService {
     return typeof token === 'string' ? token : null;
   }
 
-  /**
-   * Obtenir un JWT Laravel à partir de l'email (après connexion Firebase/Firestore).
-   * Utilise POST /api/auth/token-by-email avec le secret partagé (VITE_LARAVEL_SYNC_SECRET).
-   */
-  async getTokenByEmail(email: string): Promise<string | null> {
-    if (!this.baseUrl) return null;
-    const syncSecret = import.meta.env.VITE_LARAVEL_SYNC_SECRET;
-    if (!syncSecret || String(syncSecret).trim() === '') return null;
-    const url = `${this.baseUrl}/api/auth/token-by-email`;
-    const res = await apiFetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ email, sync_secret: syncSecret }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const token = data?.token;
-    return typeof token === 'string' ? token : null;
-  }
-
   /** Définir le token d'authentification (après login Laravel/Sanctum) */
   setAuthToken(token: string): void {
     this.clearAuthToken();
