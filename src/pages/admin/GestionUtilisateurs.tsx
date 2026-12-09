@@ -1379,7 +1379,7 @@ const GestionUtilisateurs: React.FC<{ employeeDirectory?: boolean }> = ({ employ
                   {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => {
                     if (page === 1 || page === totalPages || (page >= currentPage - 1 && page <= currentPage + 1)) {
                       return (
-                        <button type="button" key={page} className="emp-page" onClick={() => goToPage(page)} aria-current={currentPage === page ? 'page' : undefined} aria-label={`Page ${page}`}>
+                        <button type="button" key={page} className="emp-page-btn" onClick={() => goToPage(page)} aria-current={currentPage === page ? 'page' : undefined} aria-label={`Page ${page}`}>
                           {page}
                         </button>
                       );
