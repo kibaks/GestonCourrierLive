@@ -247,7 +247,7 @@ button.emp-kpi.is-active { border-color: var(--brand); box-shadow: 0 0 0 1px var
 .emp-table tbody tr:hover .emp-hover-action, .emp-hover-action:focus-visible { opacity: 1; }
 .emp-inline-role { display: none; margin-top: 4px; }
 /* Sur téléphone, la colonne « Réponse aux tâches » est masquée : la barre passe sous le nom. */
-.emp-inline-perf { display: none; margin-top: 6px; width: 100%; max-width: 220px; }
+.emp-inline-perf { display: none; margin-top: 6px; width: 200px; max-width: 100%; }
 .emp-assign { display: flex; flex-direction: column; min-width: 0; max-width: 300px; font-size: 13.5px; }
 .emp-assign > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .emp-assign > span:first-child { font-weight: 550; color: var(--ink-2); }
