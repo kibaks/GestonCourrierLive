@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import { FEATURE_UNAVAILABLE } from '../../utils/apiError';
 import {profileRequest} from '../../services/profileService';
 
 type Options={initialOrientation?:boolean;requiresDgAnnotation:boolean;targets:{id:string;nom:string;role:string}[];instructions:{id:string;contenu:string;fichierId:string;page?:number}[]};
@@ -15,7 +16,7 @@ export default function CourrierOrientationPanel({courrierId,onChanged,revision}
     catch(e){setError(e instanceof Error?e.message:'Transmission impossible.');}
     finally{pending.current=false;setBusy(false);}
   }
-  if(!options)return error?<p role="alert">{error}</p>:null;
+  if(!options)return error&&error!==FEATURE_UNAVAILABLE?<p role="alert">{error}</p>:null;
   if(!options.targets.length)return null;
   return <form className="workflow-circuit-setup" onSubmit={submit} aria-label={options.initialOrientation!==false?'Orientation du courrier':'Transmission dans le circuit'}>
     <h3>{options.initialOrientation!==false?'Orienter le courrier':'Transmettre dans le circuit'}</h3>
