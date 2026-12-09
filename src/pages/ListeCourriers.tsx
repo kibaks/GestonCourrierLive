@@ -1,5 +1,7 @@
 import {courrierStatusLabel, courrierCycleStatuses, matchesCourrierStatus, canOrientListedCourrier} from '../utils/courrierStatus';
 import CourrierDrawer from '../components/courriers/CourrierDrawer';
+import CourrierQuickView from '../components/courriers/CourrierQuickView';
+import { formatFieldValue } from '../utils/courrierPreview';
 import { markCourrierRead, COURRIER_READ_EVENT } from '../services/courrierReadService';
 import CourrierSummary, { CourrierCorrespondents } from '../components/courriers/CourrierSummary';
 import { courrierReferences, courrierSearchReferences } from '../utils/courrierReferences';
@@ -7605,6 +7607,15 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
     setEditMode('view');
   };
 
+  // Échap ferme le visualiseur (et seulement lui, le panneau du courrier reste ouvert).
+  useEffect(() => {
+    if (!showViewFileModal) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); closeViewFileModal(); } };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showViewFileModal]);
+
   // Supprimer un fichier
   const handleDeleteFile = async (fichierId: string, courrierId: string) => {
     const confirmed = await showConfirm(
@@ -13566,12 +13577,12 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
 
       {/* Modal de résumé du courrier */}
       {showResumeModal && selectedCourrierForResume && (
-        <CourrierDrawer wide title={courrierReferences(selectedCourrierForResume)} description={selectedCourrierForResume.objet?.replace(/<[^>]*>/g,'')} onClose={()=>{setShowResumeModal(false);setSelectedCourrierForResume(null);}} headerActions={<a className="courrier-popout-link" href={`/courriers/${selectedCourrierForResume.id}?mode=popout`} target="_blank" rel="noopener noreferrer" title="Ouvrir le courrier dans une fenêtre séparée"><FontAwesomeIcon icon={faExternalLinkAlt}/><span>Ouvrir à part</span></a>}>
-            <div className="courrier-summary-body p-6 space-y-6 flex-1 overflow-y-auto">
-              {/* Uniquement les champs configurés dans le formulaire de paramétrage */}
+        <CourrierDrawer wide suspended={showViewFileModal} title={courrierReferences(selectedCourrierForResume)} description={selectedCourrierForResume.objet?.replace(/<[^>]*>/g,'')} onClose={()=>{setShowResumeModal(false);setSelectedCourrierForResume(null);}} headerActions={<a className="courrier-popout-link" href={`/courriers/${selectedCourrierForResume.id}?mode=popout`} target="_blank" rel="noopener noreferrer" title="Ouvrir le courrier dans une fenêtre séparée"><FontAwesomeIcon icon={faExternalLinkAlt}/><span>Ouvrir à part</span></a>}>
+            <div className="courrier-summary-body p-6 flex-1 overflow-y-auto">
               {(() => {
                 const courrier = selectedCourrierForResume;
                 const sens = resolveCourrierSens(courrier);
+                // Uniquement les champs configurés dans le formulaire de paramétrage
                 const displayFields = formulaireCourrierService.getDisplayFields(sens, courrier.type);
 
                 const getFieldValue = (c: Courrier, fieldName: string): unknown => {
@@ -13596,22 +13607,6 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                   return fromExtra;
                 };
 
-                const formatValue = (value: unknown, fieldType?: string): string => {
-                  if (value === null || value === undefined || value === '') return '—';
-                  if (Array.isArray(value)) return value.length > 0 ? value.join(', ') : '—';
-                  if (fieldType === 'datetime') {
-                    try {
-                      return new Date(value as string | number).toLocaleString('fr-FR', {
-                        day: '2-digit', month: '2-digit', year: 'numeric',
-                        hour: '2-digit', minute: '2-digit'
-                      });
-                    } catch {
-                      return String(value);
-                    }
-                  }
-                  return String(value);
-                };
-
                 const getIcon = (iconName?: string) => {
                   if (!iconName) return null;
                   const iconMap: Record<string, any> = {
@@ -13623,285 +13618,49 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                   return iconMap[iconName] || null;
                 };
 
-                if (displayFields.length === 0) {
-                  return (
-                    <p className="text-gray-500 text-sm">Aucun champ configuré pour ce type de courrier (paramétrage formulaire).</p>
-                  );
-                }
+                const rows = displayFields.map(field => ({ field, value: formatFieldValue(getFieldValue(courrier, field.name), field.type) }));
+                const filled = rows.filter(row => row.value);
+                const empty = rows.filter(row => !row.value);
 
                 return (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {displayFields.map((field) => {
-                      const value = getFieldValue(courrier, field.name);
-                      const formattedValue = formatValue(value, field.type);
-                      const IconComponent = getIcon(field.icon);
-                      return (
-                        <div key={field.id} className="bg-white rounded-xl p-4 border border-gray-200">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase mb-1">
-                            {IconComponent && (
-                              <FontAwesomeIcon icon={IconComponent} className="text-gray-400" />
-                            )}
-                            {field.label}
-                          </div>
-                          <p className="mt-1 text-sm font-medium text-gray-900">
-                            {formattedValue}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-              <div className="pt-4 border-t">
-                <label className="text-sm font-medium text-gray-500">Fichiers et catégories</label>
-                <p className="text-gray-900 mt-2">
-                  {(() => {
-                    // Priorité 1: dossiersFichiers (détail complet si déjà chargé)
-                    const df = dossiersFichiers.get(selectedCourrierForResume.id);
-                    if (df && df.length > 0) {
-                      const nbCategories = df.filter(item => item.type === 'categorie').length;
-                      const nbFichiers = df.filter(item => item.type === 'fichier').length;
-                      return (
-                        <span className="inline-flex items-center gap-3">
-                          {nbCategories > 0 && (
-                            <span className="inline-flex items-center gap-1">
-                              <FontAwesomeIcon icon={faFolder} className="text-yellow-500" />
-                              {nbCategories} catégorie{nbCategories > 1 ? 's' : ''}
-                            </span>
-                          )}
-                          {nbFichiers > 0 && (
-                            <span className="inline-flex items-center gap-1">
-                              <FontAwesomeIcon icon={faFile} className="text-blue-500" />
-                              {nbFichiers} fichier{nbFichiers > 1 ? 's' : ''}
-                            </span>
-                          )}
-                        </span>
-                      );
-                    }
-                    // Priorité 2: filesCounts (données rapides chargées au démarrage)
-                    const count = filesCounts.get(selectedCourrierForResume.id);
-                    if (count && (count.nbFichiers > 0 || count.nbCategories > 0)) {
-                      return (
-                        <span className="inline-flex items-center gap-3">
-                          {count.nbCategories > 0 && (
-                            <span className="inline-flex items-center gap-1">
-                              <FontAwesomeIcon icon={faFolder} className="text-yellow-500" />
-                              {count.nbCategories} catégorie{count.nbCategories > 1 ? 's' : ''}
-                            </span>
-                          )}
-                          {count.nbFichiers > 0 && (
-                            <span className="inline-flex items-center gap-1">
-                              <FontAwesomeIcon icon={faFile} className="text-blue-500" />
-                              {count.nbFichiers} fichier{count.nbFichiers > 1 ? 's' : ''}
-                            </span>
-                          )}
-                        </span>
-                      );
-                    }
-                    // Aucune donnée
-                    return 'Aucun document';
-                  })()}
-                </p>
-              </div>
-              {/* Schéma des annotations */}
-              {workflowsForPreview.length > 0 && (
-                <div className="pt-4 border-t border-dashed border-gray-200">
-                  {/* Titre au-dessus */}
-                  <div className="mb-4">
-                    <h3 className="text-base font-bold text-gray-900">Schéma des annotations</h3>
-                    <p className="text-xs text-gray-500 mt-1">Visualisation du processus de traitement</p>
-                  </div>
-                  {/* Contenu SVG en dessous */}
-                  <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 overflow-auto" style={{ maxHeight: '360px' }}>
-                    <svg
-                      width="100%"
-                      height={Math.max(300, workflowsForPreview.length * 150)}
-                      className="min-w-full"
-                      viewBox={`0 0 ${Math.max(800, workflowsForPreview.length * 300)} ${Math.max(300, workflowsForPreview.length * 150)}`}
-                    >
-                      {workflowsForPreview
-                        .filter(w => {
-                          if (!w.estCondition) return true;
-                          if (w.estCondition && w.actionSiVrai && w.actionSiFaux) return true;
-                          if (w.estCondition && !w.actionSiVrai && !w.actionSiFaux) return true;
-                          return false;
-                        })
-                        .map((etape, index) => {
-                          const assignedUser = userService.getUserById(etape.assigneA);
-                          const x = index * 250 + 20;
-                          const y = 100;
-                          const isCondition = etape.estCondition;
-
-                          const actionVrai = etape.actionSiVrai ? workflowsForPreview.find(w => w.id === etape.actionSiVrai) : null;
-                          const actionFaux = etape.actionSiFaux ? workflowsForPreview.find(w => w.id === etape.actionSiFaux) : null;
-                          const evenementOrigine = etape.declencheur?.etapePrecedenteId
-                            ? workflowsForPreview.find(w => w.id === etape.declencheur?.etapePrecedenteId)
-                            : null;
-                          const origineIndex = evenementOrigine
-                            ? workflowsForPreview.filter(w => {
-                                if (!w.estCondition) return true;
-                                if (w.estCondition && w.actionSiVrai && w.actionSiFaux) return true;
-                                if (w.estCondition && !w.actionSiVrai && !w.actionSiFaux) return true;
-                                return false;
-                              }).findIndex(w => w.id === evenementOrigine.id)
-                            : -1;
-
+                  <CourrierQuickView
+                    courrier={courrier}
+                    sens={sens}
+                    statusLabel={getStatutLabel(courrier.statut)}
+                    priorite={mapToPriorite(getDynamicPriorityValue(courrier)) || courrier.priorite}
+                    receptionDate={getDynamicReceptionDateValue(courrier) || courrier.dateReception}
+                    files={dossiersFichiers.get(courrier.id)}
+                    onFilesLoaded={items => setDossiersFichiers(prev => new Map(prev).set(courrier.id, items))}
+                    onExpandFile={openViewFileModal}
+                    workflows={workflowsForPreview}
+                    userName={id => userService.getUserById(id)?.nom}
+                  >
+                    {displayFields.length === 0 ? (
+                      <p className="text-gray-500 text-sm">Aucun champ n’est configuré pour ce type de courrier (paramétrage du formulaire).</p>
+                    ) : filled.length === 0 ? (
+                      <p className="text-gray-500 text-sm">Aucune information n’a encore été renseignée.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {filled.map(({ field, value }) => {
+                          const IconComponent = getIcon(field.icon);
                           return (
-                            <g key={etape.id}>
-                              {isCondition ? (
-                                <>
-                                  {evenementOrigine && origineIndex >= 0 && (
-                                    <line
-                                      x1={origineIndex * 250 + 20 + 180}
-                                      y1={100 + 40}
-                                      x2={x}
-                                      y2={y + 50}
-                                      stroke="#8b5cf6"
-                                      strokeWidth="2"
-                                      strokeDasharray="5,5"
-                                      markerEnd="url(#arrowhead-preview)"
-                                    />
-                                  )}
-                                  <g transform={`translate(${x}, ${y})`}>
-                                    <polygon
-                                      points="90,10 170,50 90,90 10,50"
-                                      className="fill-purple-100 stroke-purple-600 stroke-2"
-                                    />
-                                    <text
-                                      x="90"
-                                      y="45"
-                                      className="text-sm font-semibold fill-purple-800 text-center"
-                                      textAnchor="middle"
-                                    >
-                                      {(etape.etape || etape.declencheur?.condition || 'Condition').substring(0, 15)}
-                                    </text>
-                                    <text
-                                      x="90"
-                                      y="60"
-                                      className="text-xs fill-purple-600 text-center"
-                                      textAnchor="middle"
-                                    >
-                                      Condition
-                                    </text>
-                                  </g>
-                                  {actionVrai && (
-                                    <>
-                                      <line x1={x + 90} y1={y + 100} x2={x + 90} y2={y + 150} stroke="#10b981" strokeWidth="2" />
-                                      <text x={x + 95} y={y + 125} className="text-xs fill-green-600 font-semibold">OUI</text>
-                                      <line x1={x + 90} y1={y + 150} x2={x + 280} y2={y + 150} stroke="#10b981" strokeWidth="2" markerEnd="url(#arrowhead-preview)" />
-                                      <g transform={`translate(${x + 280}, ${y + 120})`}>
-                                        <rect x="0" y="0" width="150" height="60" rx="8" className="fill-green-100 stroke-green-600 stroke-2" />
-                                        <text x="75" y="30" className="text-xs font-semibold fill-green-800 text-center" textAnchor="middle">
-                                          {actionVrai.etape.substring(0, 18)}
-                                        </text>
-                                        <text x="75" y="45" className="text-xs fill-green-600 text-center" textAnchor="middle">
-                                          {actionVrai.statut}
-                                        </text>
-                                      </g>
-                                    </>
-                                  )}
-                                  {actionFaux && (
-                                    <>
-                                      <line x1={x + 90} y1={y} x2={x + 90} y2={y - 50} stroke="#ef4444" strokeWidth="2" />
-                                      <text x={x + 95} y={y - 25} className="text-xs fill-red-600 font-semibold">NON</text>
-                                      <line x1={x + 90} y1={y - 50} x2={x + 280} y2={y - 50} stroke="#ef4444" strokeWidth="2" markerEnd="url(#arrowhead-preview)" />
-                                      <g transform={`translate(${x + 280}, ${y - 80})`}>
-                                        <rect x="0" y="0" width="150" height="60" rx="8" className="fill-red-100 stroke-red-600 stroke-2" />
-                                        <text x="75" y="30" className="text-xs font-semibold fill-red-800 text-center" textAnchor="middle">
-                                          {actionFaux.etape.substring(0, 18)}
-                                        </text>
-                                        <text x="75" y="45" className="text-xs fill-red-600 text-center" textAnchor="middle">
-                                          {actionFaux.statut}
-                                        </text>
-                                      </g>
-                                    </>
-                                  )}
-                                </>
-                              ) : (
-                                <>
-                                  <g transform={`translate(${x}, ${y})`}>
-                                    <rect
-                                      x="0"
-                                      y="0"
-                                      width="180"
-                                      height="80"
-                                      rx="8"
-                                      className={`stroke-2 ${
-                                        etape.statut === 'TERMINE' ? 'fill-green-100 stroke-green-600' :
-                                        etape.statut === 'EN_COURS' ? 'fill-blue-100 stroke-blue-600' :
-                                        etape.statut === 'REJETE' ? 'fill-red-100 stroke-red-600' :
-                                        'fill-yellow-100 stroke-yellow-600'
-                                      }`}
-                                    />
-                                    {etape.ordre && (
-                                      <text x="10" y="20" className="text-xs font-bold fill-current">
-                                        #{etape.ordre}
-                                      </text>
-                                    )}
-                                    <text
-                                      x="90"
-                                      y="35"
-                                      className="text-sm font-semibold fill-current text-center"
-                                      textAnchor="middle"
-                                    >
-                                      {etape.etape.length > 20 ? etape.etape.substring(0, 20) + '...' : etape.etape}
-                                    </text>
-                                    {assignedUser && (
-                                      <text
-                                        x="90"
-                                        y="55"
-                                        className="text-xs fill-current opacity-75 text-center"
-                                        textAnchor="middle"
-                                      >
-                                        {assignedUser.nom.length > 25 ? assignedUser.nom.substring(0, 25) + '...' : assignedUser.nom}
-                                      </text>
-                                    )}
-                                    <text
-                                      x="90"
-                                      y="70"
-                                      className="text-xs fill-current opacity-60 text-center"
-                                      textAnchor="middle"
-                                    >
-                                      {etape.statut}
-                                    </text>
-                                  </g>
-                                  {index < workflowsForPreview.filter(w => {
-                                    if (!w.estCondition) return true;
-                                    if (w.estCondition && w.actionSiVrai && w.actionSiFaux) return true;
-                                    if (w.estCondition && !w.actionSiVrai && !w.actionSiFaux) return true;
-                                    return false;
-                                  }).length - 1 && (
-                                    <line
-                                      x1={x + 180}
-                                      y1={y + 40}
-                                      x2={x + 250}
-                                      y2={y + 40}
-                                      stroke="#6b7280"
-                                      strokeWidth="2"
-                                      markerEnd="url(#arrowhead-preview)"
-                                    />
-                                  )}
-                                </>
-                              )}
-                            </g>
+                            <div key={field.id}>
+                              <div className="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase mb-1">
+                                {IconComponent && <FontAwesomeIcon icon={IconComponent} className="text-gray-400" />}
+                                {field.label}
+                              </div>
+                              <p className="text-sm font-medium text-gray-900">{value}</p>
+                            </div>
                           );
                         })}
-                      <defs>
-                        <marker
-                          id="arrowhead-preview"
-                          markerWidth="10"
-                          markerHeight="10"
-                          refX="9"
-                          refY="3"
-                          orient="auto"
-                        >
-                          <polygon points="0 0, 10 3, 0 6" fill="#6b7280" />
-                        </marker>
-                      </defs>
-                    </svg>
-                  </div>
-                </div>
-              )}
+                      </div>
+                    )}
+                    {filled.length > 0 && empty.length > 0 && (
+                      <p className="cqv-empty-fields">Non renseigné : {empty.map(row => row.field.label).join(', ')}</p>
+                    )}
+                  </CourrierQuickView>
+                );
+              })()}
             </div>
             <div className="courrier-summary-footer">
               <div className="flex items-center gap-2 text-xs text-gray-500">
@@ -13942,7 +13701,6 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                         const accuseSentKey = `accuse_sent_${selectedCourrierForResume.id}`;
                         localStorage.removeItem(accuseSentKey);
                         showAlert('✅ Accusé de réception réinitialisé', 'success');
-                        console.log('[DEBUG] Accusé de réception réinitialisé pour:', selectedCourrierForResume.numero);
                       }
                     }}
                     className="inline-flex items-center gap-2 px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600 text-sm"
