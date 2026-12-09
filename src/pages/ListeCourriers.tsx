@@ -1,7 +1,7 @@
 import {courrierStatusLabel, courrierCycleStatuses, matchesCourrierStatus, canOrientListedCourrier} from '../utils/courrierStatus';
 import CourrierDrawer from '../components/courriers/CourrierDrawer';
 import CourrierQuickView from '../components/courriers/CourrierQuickView';
-import { formatFieldValue } from '../utils/courrierPreview';
+import { formatFieldValue as formatPreviewValue } from '../utils/courrierPreview';
 import { markCourrierRead, COURRIER_READ_EVENT } from '../services/courrierReadService';
 import CourrierSummary, { CourrierCorrespondents } from '../components/courriers/CourrierSummary';
 import { courrierReferences, courrierSearchReferences } from '../utils/courrierReferences';
@@ -13618,7 +13618,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                   return iconMap[iconName] || null;
                 };
 
-                const rows = displayFields.map(field => ({ field, value: formatFieldValue(getFieldValue(courrier, field.name), field.type) }));
+                const rows = displayFields.map(field => ({ field, value: formatPreviewValue(getFieldValue(courrier, field.name), field.type) }));
                 const filled = rows.filter(row => row.value);
                 const empty = rows.filter(row => !row.value);
 

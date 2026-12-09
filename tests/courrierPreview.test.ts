@@ -44,3 +44,12 @@ test('tailles et statuts', () => {
   assert.equal(workflowStatusLabel('EN_COURS'), 'En cours');
   assert.equal(workflowStatusLabel('AUTRE'), 'AUTRE');
 });
+
+test('contenu encodé, dates sans heure et curseur', () => {
+  assert.equal(formatFieldValue('&lt;p&gt;test&lt;/p&gt;', 'textarea'), 'test');
+  assert.equal(formatFieldValue('&amp;lt;b&amp;gt;gras&amp;lt;/b&amp;gt; &amp; fin'), 'gras & fin');
+  assert.equal(formatFieldValue('07/12/2026 00:00', 'datetime'), '07 déc. 2026');
+  assert.equal(formatFieldValue(new Date(Date.UTC(2026, 11, 7)), 'datetime'), '07 déc. 2026');
+  assert.match(formatFieldValue('07/12/2026 14:30', 'datetime'), /07 déc\. 2026.*14:30/);
+  assert.equal(formatFieldValue(3, 'slider'), '3 / 5');
+});

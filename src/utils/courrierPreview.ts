@@ -44,16 +44,42 @@ export function formatBytes(size?: number): string {
   return `${(size / (1024 * 1024)).toFixed(1).replace('.', ',')} Mo`;
 }
 
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", nbsp: ' ' };
+const decodeEntities = (value: string) => value.replace(/&(amp|lt|gt|quot|apos|#39|nbsp);/g, (_, name: string) => ENTITIES[name]);
+
+/** Texte brut : les balises, même enregistrées encodées (&lt;p&gt;), sont retirées. */
 export function stripHtml(value: string): string {
-  return value.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+  const decoded = decodeEntities(decodeEntities(value));
+  return decoded.replace(/<br\s*\/?>/gi, ' ').replace(/<\/(p|div|li)>/gi, ' ').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 
+const FR_DATE = /^(\d{2})\/(\d{2})\/(\d{4})(?:[ T](\d{2}):(\d{2}))?$/;
+
+function toDate(value: unknown): Date | null {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  if (typeof value === 'string') {
+    const fr = FR_DATE.exec(value.trim());
+    if (fr) return new Date(Number(fr[3]), Number(fr[2]) - 1, Number(fr[1]), Number(fr[4] || 0), Number(fr[5] || 0));
+  }
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Une date saisie sans heure est stockée à minuit (heure locale ou UTC) : on n'affiche pas cette heure-là. */
+function isMidnight(date: Date): boolean {
+  const local = date.getHours() === 0 && date.getMinutes() === 0;
+  const utc = date.getUTCHours() === 0 && date.getUTCMinutes() === 0;
+  return date.getSeconds() === 0 && (local || utc);
+}
+
 export function formatDate(value: unknown, withTime = false): string {
   if (value === null || value === undefined || value === '') return '';
-  const date = value instanceof Date ? value : new Date(value as string | number);
-  if (Number.isNaN(date.getTime())) return '';
+  const date = toDate(value);
+  if (!date) return '';
+  if (withTime && isMidnight(date)) withTime = false;
   return date.toLocaleString('fr-FR', withTime
     ? { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }
     : { day: '2-digit', month: 'short', year: 'numeric' });
@@ -70,7 +96,8 @@ export function formatFieldValue(value: unknown, fieldType?: string): string {
     const label = record.label ?? record.nom ?? record.name ?? record.value;
     return label === undefined ? '' : formatFieldValue(label);
   }
-  if (fieldType === 'date' || fieldType === 'datetime' || (typeof value === 'string' && ISO_DATE.test(value))) {
+  if (fieldType === 'slider' && (typeof value === 'number' || /^\d+$/.test(String(value)))) return `${value} / 5`;
+  if (fieldType === 'date' || fieldType === 'datetime' || (typeof value === 'string' && (ISO_DATE.test(value) || FR_DATE.test(value)))) {
     const formatted = formatDate(value, fieldType === 'datetime' || (typeof value === 'string' && value.includes('T')));
     if (formatted) return formatted;
   }
