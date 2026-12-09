@@ -1,0 +1,58 @@
+/* Cycle de vie du courrier (page détail). */
+.clc{background:#fff;border:1px solid #dfe6f1;border-radius:16px;padding:20px 22px;box-shadow:0 4px 18px #1e3a8a0d;color:#22395e}
+.clc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.clc-eyebrow{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#5b7bb5}
+.clc-head h2{margin:6px 0 0;font-size:20px;font-weight:750;color:#1c365d;display:flex;flex-direction:column;gap:3px}
+.clc-head h2 small{font-size:12px;font-weight:500;color:#64748b}
+.clc-meta{display:flex;flex-direction:column;align-items:flex-end;gap:7px;font-size:12px;color:#5d6f88}
+.clc-meta strong{color:#22395e}
+.clc-deadline{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;font-weight:700;font-size:12px}
+.clc-deadline::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.clc-deadline.is-ontime{background:#e6eeff;color:#1e4fb0}
+.clc-deadline.is-late{background:#fdecea;color:#a12c20}
+.clc-deadline.is-done{background:#e3f5f2;color:#0b6b62}
+.clc-stages{list-style:none;margin:20px 0 0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));counter-reset:none}
+.clc-stages li{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:0 4px}
+.clc-stages li:not(:first-child)::before{content:'';position:absolute;top:15px;right:calc(50% + 18px);left:calc(-50% + 18px);height:3px;border-radius:3px;background:#e1e8f3}
+.clc-stages li.is-done:not(:first-child)::before,.clc-stages li.is-current:not(:first-child)::before{background:#2563eb}
+.clc-dot{position:relative;z-index:1;width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;background:#fff;border:2px solid #cfd9ea;color:#7d8ca3}
+.clc-stages li.is-done .clc-dot{background:#2563eb;border-color:#2563eb;color:#fff}
+.clc-stages li.is-current .clc-dot{border-color:#2563eb;color:#1d4ed8;box-shadow:0 0 0 5px #dbe7ff}
+.clc-stage-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.clc-stage-text strong{font-size:12px;font-weight:700;color:#7d8ca3}
+.clc-stages li.is-done .clc-stage-text strong{color:#22395e}
+.clc-stages li.is-current .clc-stage-text strong{color:#1d4ed8}
+.clc-stage-text small{font-size:10px;color:#8a98ad}
+.clc-procedure{margin-top:20px;padding-top:16px;border-top:1px dashed #e1e8f3}
+.clc-procedure-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.clc-procedure-head p{margin:0;display:flex;align-items:baseline;gap:8px;font-size:12px;color:#5d6f88}
+.clc-procedure-head p>span{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#7d8ca3}
+.clc-procedure-head strong{color:#1c365d;font-size:14px}
+.clc-procedure-total strong{font-size:12px}
+.clc-phases{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.clc-phases li{display:grid;grid-template-columns:14px minmax(0,1fr) 60px minmax(150px,auto);align-items:center;gap:10px;padding:7px 10px;border-radius:8px;font-size:12px;color:#5d6f88}
+.clc-phases li.is-current{background:#eef3ff;color:#1e3a8a;font-weight:600}
+.clc-phase-dot{width:10px;height:10px;border-radius:50%;border:2px solid #cfd9ea;background:#fff}
+.clc-phases li.is-done .clc-phase-dot{background:#0d9488;border-color:#0d9488}
+.clc-phases li.is-current .clc-phase-dot{border-color:#2563eb;background:#2563eb}
+.clc-phases li.is-done .clc-phase-label{color:#22395e}
+.clc-phase-hours{text-align:right;font-variant-numeric:tabular-nums;color:#7d8ca3}
+.clc-phase-deadline{text-align:right;font-variant-numeric:tabular-nums}
+.clc-phases li.is-done .clc-phase-deadline{color:#0b6b62}
+.clc-phases li.is-overdue .clc-phase-deadline{color:#a12c20;font-weight:700}
+.clc-note{margin:10px 0 0;font-size:11px;color:#8a98ad}
+.clc-procedure.is-empty{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;color:#5d6f88;line-height:1.6}
+.clc-procedure.is-empty p{margin:0}
+.clc-procedure.is-empty a{flex-shrink:0;padding:7px 13px;border:1px solid #cbd8ee;border-radius:8px;color:#1d4ed8;font-weight:600;background:#fff}
+.clc-procedure.is-empty a:hover{background:#eef3ff}
+@media(max-width:767px){
+  .clc{padding:16px}
+  .clc-head h2{font-size:18px}
+  .clc-meta{align-items:flex-start}
+  .clc-stages{grid-template-columns:minmax(0,1fr);gap:0}
+  .clc-stages li{flex-direction:row;text-align:left;align-items:center;gap:12px;padding:0 0 14px}
+  .clc-stages li:not(:first-child)::before{left:15px;right:auto;top:-14px;width:3px;height:14px}
+  .clc-phases li{grid-template-columns:14px minmax(0,1fr) auto;row-gap:2px}
+  .clc-phase-deadline{grid-column:2/-1;text-align:left;font-size:11px}
+}
+@media(forced-colors:active){.clc-dot,.clc-phase-dot{border-color:CanvasText}}

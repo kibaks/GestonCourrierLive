@@ -1,0 +1,103 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { getAuthToken, getBaseUrl } from '../../services/laravelApiService';
+import { elapsedLabel, hoursLabel, lifecycleStages, matchProcedure, parseProcedures, procedurePlan, stageIndex, type ProcedureConfig, type Urgency } from '../../utils/courrierLifecycle';
+import { formatDate } from '../../utils/courrierPreview';
+import './courrier-lifecycle.css';
+
+type Props = {
+  courrier: { statut: string; type: string; sens?: string | null; direction?: string | null; dateEnregistrement?: Date | string; createdAt?: Date | string; updatedAt?: Date | string };
+  urgency: Urgency;
+  canConfigure: boolean;
+};
+
+const URGENCY_LABEL: Record<Urgency, string> = { BASSE: 'urgence basse', NORMALE: 'urgence normale', HAUTE: 'urgence haute', URGENTE: 'urgent' };
+
+/** Cycle de vie du courrier : où il en est, la procédure paramétrée qui le gouverne et son échéance. */
+export default function CourrierLifecycle({ courrier, urgency, canConfigure }: Props) {
+  const [procedures, setProcedures] = useState<ProcedureConfig[] | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`${getBaseUrl()}/api/parametres/procedures`, { signal: controller.signal, headers: { Accept: 'application/json', Authorization: `Bearer ${getAuthToken() || ''}` } })
+      .then(async response => {
+        if (!response.ok) return; // procédures non accessibles (droits ou serveur) : le cycle s'affiche sans échéance
+        const json = await response.json().catch(() => null);
+        setProcedures(parseProcedures(json?.data));
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+
+  const sens = courrier.sens === 'SORTANT' ? 'SORTANT' : 'ENTRANT';
+  const stages = lifecycleStages(courrier.statut);
+  const currentIndex = stageIndex(courrier.statut);
+  const current = stages[currentIndex];
+  const finished = currentIndex >= 3;
+  const startRaw = courrier.dateEnregistrement || courrier.createdAt;
+  const start = startRaw ? new Date(startRaw) : null;
+  const startOk = !!start && !Number.isNaN(start.getTime());
+  const procedure = useMemo(() => procedures ? matchProcedure(procedures, { type: courrier.type, sens, direction: courrier.direction }) : null, [procedures, courrier.type, sens, courrier.direction]);
+  const plan = procedure && startOk ? procedurePlan(procedure, urgency, start!, courrier.statut) : null;
+  const now = Date.now();
+
+  let deadline: { text: string; tone: string } | null = null;
+  if (finished) deadline = { text: currentIndex === 4 ? 'Cycle terminé' : 'Traité', tone: 'is-done' };
+  else if (plan?.late) deadline = { text: `En retard de ${elapsedLabel(plan.dueAt.getTime(), now)}`, tone: 'is-late' };
+  else if (plan) deadline = { text: `Échéance ${formatDate(plan.dueAt, true)}`, tone: 'is-ontime' };
+
+  return (
+    <section className="clc" aria-labelledby="clc-title">
+      <header className="clc-head">
+        <div>
+          <span className="clc-eyebrow">Cycle de vie du courrier</span>
+          <h2 id="clc-title">{current.label}<small>{current.hint}</small></h2>
+        </div>
+        <div className="clc-meta">
+          {startOk && <span>{finished ? 'Enregistré le' : 'Ouvert depuis'} <strong>{finished ? formatDate(start) : elapsedLabel(start!.getTime(), now)}</strong></span>}
+          {deadline && <span className={`clc-deadline ${deadline.tone}`}>{deadline.text}</span>}
+        </div>
+      </header>
+
+      <ol className="clc-stages" aria-label="Étapes du cycle de vie">
+        {stages.map((stage, index) => (
+          <li key={stage.code} className={`is-${stage.state}`} aria-current={stage.state === 'current' ? 'step' : undefined}>
+            <span className="clc-dot" aria-hidden="true">{stage.state === 'done' ? '✓' : index + 1}</span>
+            <span className="clc-stage-text">
+              <strong>{stage.label}</strong>
+              <small>{index === 0 && startOk ? formatDate(start) : stage.state === 'current' ? 'Étape actuelle' : stage.state === 'done' ? 'Franchie' : 'À venir'}</small>
+            </span>
+            <span className="sr-only">{stage.state === 'done' ? ' (franchie)' : stage.state === 'current' ? ' (étape actuelle)' : ' (à venir)'}</span>
+          </li>
+        ))}
+      </ol>
+
+      {plan && procedure ? (
+        <div className="clc-procedure">
+          <div className="clc-procedure-head">
+            <p><span>Procédure appliquée</span><strong>{procedure.nom}</strong></p>
+            <p className="clc-procedure-total">Délai prévu <strong>{hoursLabel(plan.totalHours)}</strong> · {URGENCY_LABEL[urgency]}</p>
+          </div>
+          <ol className="clc-phases">
+            {plan.phases.map(phase => {
+              const overdue = phase.state !== 'done' && phase.deadline.getTime() < now;
+              return (
+                <li key={phase.code} className={`is-${phase.state} ${overdue ? 'is-overdue' : ''}`}>
+                  <span className="clc-phase-dot" aria-hidden="true" />
+                  <span className="clc-phase-label">{phase.label}</span>
+                  <span className="clc-phase-hours">{hoursLabel(phase.hours)}</span>
+                  <span className="clc-phase-deadline">{phase.state === 'done' ? 'Terminée' : `${overdue ? 'Dépassée · ' : 'Avant le '}${formatDate(phase.deadline, true)}`}</span>
+                </li>
+              );
+            })}
+          </ol>
+          <p className="clc-note">Phases déduites du statut du courrier ; le détail des tâches figure dans le circuit de traitement.</p>
+        </div>
+      ) : procedures && !procedure ? (
+        <div className="clc-procedure is-empty">
+          <p>Aucune procédure paramétrée ne s’applique à ce courrier ({courrier.type === 'INTERNE' ? 'interne' : 'externe'}, {sens === 'SORTANT' ? 'sortant' : 'entrant'}{courrier.direction ? `, ${courrier.direction}` : ''}) : son échéance n’est pas calculée.</p>
+          {canConfigure && <a href="/parametres?onglet=procedures">Paramétrer les procédures</a>}
+        </div>
+      ) : null}
+    </section>
+  );
+}

@@ -1,6 +1,9 @@
 import {selectCourrierDocument} from '../utils/courrierDocument';
 import {courrierStatusLabel} from '../utils/courrierStatus';
 import CourrierWorkflowPanel from '../components/courriers/CourrierWorkflowPanel';
+import CourrierLifecycle from '../components/courriers/CourrierLifecycle';
+import { UrgencyMeter } from '../components/courriers/CourrierQuickView';
+import { formatFieldValue as formatPreviewValue, isUrgencyField, urgencyGauge } from '../utils/courrierPreview';
 import { markCourrierRead } from '../services/courrierReadService';
 import { courrierReferences, courrierSearchReferences } from '../utils/courrierReferences';
 import React, { useState, useEffect } from 'react';
@@ -2143,6 +2146,16 @@ const DetailCourrier: React.FC = () => {
         </div>
       </div>
 
+      {(() => {
+        const sensLc = courrier.sens === SensCourrier.SORTANT ? SensCourrier.SORTANT : SensCourrier.ENTRANT;
+        const urgencyField = formulaireCourrierService.getDisplayFields(sensLc, courrier.type).find(f => isUrgencyField(f));
+        const extra = courrier.extraFields as Record<string, unknown> | undefined;
+        const raw = urgencyField ? ((courrier as unknown as Record<string, unknown>)[urgencyField.name] ?? extra?.[urgencyField.name]) : undefined;
+        const gauge = urgencyField ? urgencyGauge(raw, urgencyField) : null;
+        const urgency = gauge ? ({ low: 'BASSE', medium: 'NORMALE', high: 'HAUTE', critical: 'URGENTE' } as const)[gauge.tone] : (courrier.priorite as 'BASSE' | 'NORMALE' | 'HAUTE' | 'URGENTE') || 'NORMALE';
+        return <CourrierLifecycle courrier={courrier} urgency={urgency} canConfigure={hasRole(Role.SUPER_ADMIN)} />;
+      })()}
+
       <details className="courrier-detail-metadata rounded-xl border border-slate-200 bg-white px-4 py-3">
         <summary className="cursor-pointer text-sm font-medium text-slate-600">Classement et caractéristiques</summary>
         <div className="mt-3 flex flex-wrap gap-2 text-sm text-slate-700">
@@ -2224,10 +2237,17 @@ const DetailCourrier: React.FC = () => {
               {displayFields.length === 0 ? (
                 <p className="text-slate-500 text-sm">Aucun champ configuré pour ce type de courrier (paramétrage formulaire).</p>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {displayFields.map((field) => {
+                (() => {
+                  const rows = displayFields.map(field => {
                     const value = getFieldValue(courrier, field.name);
-                    const formatted = formatDisplayValue(value, field.type, field.name);
+                    const gauge = isUrgencyField(field) ? urgencyGauge(value, field) : null;
+                    const formatted = field.name === 'dateReception' || field.type === 'datetime' ? formatDisplayValue(value, field.type, field.name) : formatPreviewValue(value, field.type, { max: field.max });
+                    return { field, gauge, formatted, empty: !gauge && (formatted === '—' || formatted === '') };
+                  });
+                  const empty = rows.filter(row => row.empty);
+                  return <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {rows.filter(row => !row.empty).map(({ field, gauge, formatted }) => {
                     const IconComponent = getIcon(field.icon);
                     return (
                       <div key={field.id} className="bg-slate-50/50 rounded-xl p-4 border border-slate-100">
@@ -2235,11 +2255,14 @@ const DetailCourrier: React.FC = () => {
                           {IconComponent && <FontAwesomeIcon icon={IconComponent} className="text-slate-400" />}
                           {field.label}
                         </p>
-                        <p className="text-slate-800 font-medium text-sm">{formatted}</p>
+                        {gauge ? <UrgencyMeter gauge={gauge} /> : <p className="text-slate-800 font-medium text-sm whitespace-pre-line break-words">{formatted}</p>}
                     </div>
                   );
                   })}
                 </div>
+                {empty.length > 0 && <p className="mt-4 text-xs text-slate-500"><span className="font-semibold">Non renseigné :</span> {empty.map(row => row.field.label).join(' · ')}</p>}
+                  </>;
+                })()
               )}
             </div>
           </div>

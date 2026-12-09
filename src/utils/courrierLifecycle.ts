@@ -1,0 +1,99 @@
+/** Cycle de vie d'un courrier : étapes métier, procédure paramétrée applicable et échéances. */
+
+export type StageState = 'done' | 'current' | 'upcoming';
+export type StageCode = 'ENREGISTRE' | 'ASSIGNE' | 'EN_TRAITEMENT' | 'TRAITE' | 'ARCHIVE';
+
+export const LIFECYCLE_STAGES: { code: StageCode; label: string; hint: string }[] = [
+  { code: 'ENREGISTRE', label: 'Enregistré', hint: 'Reçu et enregistré, en attente d’orientation' },
+  { code: 'ASSIGNE', label: 'Orienté', hint: 'Orienté vers l’unité compétente' },
+  { code: 'EN_TRAITEMENT', label: 'En traitement', hint: 'Instruction et exécution en cours' },
+  { code: 'TRAITE', label: 'Traité', hint: 'Suite donnée au courrier' },
+  { code: 'ARCHIVE', label: 'Archivé', hint: 'Classé aux archives' },
+];
+
+const GROUP: Record<string, StageCode> = {
+  ENREGISTRE: 'ENREGISTRE', EN_ATTENTE_DG: 'ENREGISTRE',
+  ASSIGNE: 'ASSIGNE', ORIENTE_DG: 'ASSIGNE', ORIENTE_DIRECTEUR: 'ASSIGNE',
+  EN_TRAITEMENT: 'EN_TRAITEMENT', TRAITE: 'TRAITE', ARCHIVE: 'ARCHIVE',
+};
+
+export function stageIndex(statut: string): number {
+  const code = GROUP[statut] ?? 'ENREGISTRE';
+  return LIFECYCLE_STAGES.findIndex(stage => stage.code === code);
+}
+
+/** Étapes avec leur état ; un courrier archivé a terminé tout son cycle. */
+export function lifecycleStages(statut: string): { code: StageCode; label: string; hint: string; state: StageState }[] {
+  const current = stageIndex(statut);
+  const last = LIFECYCLE_STAGES.length - 1;
+  return LIFECYCLE_STAGES.map((stage, index) => ({
+    ...stage,
+    state: index < current || (current === last && index === last) ? 'done' : index === current ? 'current' : 'upcoming',
+  }));
+}
+
+export type Urgency = 'BASSE' | 'NORMALE' | 'HAUTE' | 'URGENTE';
+export type ProcedurePhase = { code: string; label?: string | null; hours: number; hoursByUrgency?: Partial<Record<Urgency, number>> };
+export type ProcedureConfig = { id: string; nom: string; actif: boolean; ordre: number; type: string; sens: string; direction: string | null; phases: ProcedurePhase[] };
+
+export const PHASE_LABELS: Record<string, string> = {
+  SECRETARIAT: 'Contrôle du secrétariat', ORIENTATION: 'Orientation du DG', INSTRUCTION: 'Instruction hiérarchique',
+  EXECUTION: 'Exécution par l’agent', VALIDATION: 'Validation', CLOTURE: 'Clôture et classement',
+};
+
+/** Étape du cycle pendant laquelle chaque phase se déroule. */
+const PHASE_STAGE: Record<string, number> = { SECRETARIAT: 0, ORIENTATION: 0, INSTRUCTION: 1, EXECUTION: 2, VALIDATION: 2, CLOTURE: 3 };
+
+/** Lit la réponse de /api/parametres/procedures, quel que soit le format du serveur ; [] si illisible. */
+export function parseProcedures(data: unknown): ProcedureConfig[] {
+  const list = Array.isArray(data) ? data : (data && typeof data === 'object' && Array.isArray((data as { procedures?: unknown }).procedures)) ? (data as { procedures: unknown[] }).procedures : [];
+  return list.filter((p): p is ProcedureConfig => !!p && typeof p === 'object' && typeof (p as ProcedureConfig).nom === 'string' && Array.isArray((p as ProcedureConfig).phases));
+}
+
+/** Première procédure active (par ordre) dont les conditions type, sens et direction correspondent au courrier. */
+export function matchProcedure(procedures: ProcedureConfig[], courrier: { type: string; sens: string; direction?: string | null }): ProcedureConfig | null {
+  const norm = (v?: string | null) => (v || '').trim().toLowerCase();
+  return [...procedures]
+    .filter(p => p.actif)
+    .sort((a, b) => (a.ordre ?? 0) - (b.ordre ?? 0))
+    .find(p => (p.type === 'TOUS' || p.type === courrier.type)
+      && (p.sens === 'TOUS' || p.sens === courrier.sens)
+      && (!p.direction || norm(p.direction) === norm(courrier.direction))) ?? null;
+}
+
+export type PlannedPhase = { code: string; label: string; hours: number; deadline: Date; state: StageState };
+export type ProcedurePlan = { phases: PlannedPhase[]; totalHours: number; dueAt: Date; late: boolean };
+
+/** Parcours prévu : délai de chaque phase selon l'urgence, échéances cumulées depuis l'enregistrement, état déduit du statut. */
+export function procedurePlan(procedure: ProcedureConfig, urgency: Urgency, startAt: Date, statut: string, now = new Date()): ProcedurePlan {
+  const current = stageIndex(statut);
+  let elapsed = 0;
+  let currentGiven = false;
+  const phases = procedure.phases.map(phase => {
+    const hours = Number(phase.hoursByUrgency?.[urgency] ?? phase.hours) || 0;
+    elapsed += hours;
+    const at = PHASE_STAGE[phase.code] ?? 2;
+    let state: StageState = at < current ? 'done' : 'upcoming';
+    if (at === current && !currentGiven && current < 4) { state = 'current'; currentGiven = true; }
+    if (current >= 4) state = 'done';
+    return { code: phase.code, label: phase.label?.trim() || PHASE_LABELS[phase.code] || phase.code, hours, deadline: new Date(startAt.getTime() + elapsed * 3_600_000), state };
+  });
+  const dueAt = new Date(startAt.getTime() + elapsed * 3_600_000);
+  return { phases, totalHours: elapsed, dueAt, late: current < 3 && now.getTime() > dueAt.getTime() };
+}
+
+export function hoursLabel(hours: number): string {
+  if (hours < 1) return `${Math.round(hours * 60)} min`;
+  if (hours < 48) return `${Number.isInteger(hours) ? hours : hours.toFixed(1).replace('.', ',')} h`;
+  const days = hours / 24;
+  return `${Number.isInteger(days) ? days : days.toFixed(1).replace('.', ',')} j`;
+}
+
+/** Durée écoulée lisible : « 3 j », « 5 h », « 20 min ». */
+export function elapsedLabel(fromMs: number, toMs: number): string {
+  const minutes = Math.max(0, Math.round((toMs - fromMs) / 60000));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h`;
+  return `${Math.round(hours / 24)} j`;
+}
