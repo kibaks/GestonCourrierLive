@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTask, summarize, monthly, byPerson, splitPeriods, formatDelay, trendByPerson } from '../src/utils/performanceCalc.ts';
+import { parseTask, summarize, monthly, byPerson, splitPeriods, formatDelay, trendByPerson, perfBreakdown } from '../src/utils/performanceCalc.ts';
 
 const NOW = new Date('2026-12-09T12:00:00Z').getTime();
 const raw = (o: Record<string, unknown>) => ({ id: Math.random().toString(36).slice(2), courrier_id: 'c1', etape: 'Avis', ...o });
@@ -69,4 +69,14 @@ test('null responses (or null entries in responses) do not break parsing', () =>
   assert.equal(t.answered, true);
   const none = parseTask(raw({ assigne_a: 'u1', statut: 'EN_ATTENTE', responses: null }), NOW)!;
   assert.equal(none.responsesCount, 0);
+});
+
+test('performance level summarises the response rate and splits the bar by task state', () => {
+  assert.equal(perfBreakdown(undefined).level, 'aucun');
+  const b = perfBreakdown({ assigned: 10, answered: 6, pending: 4, late: 1, rejected: 0, responseRate: 60 });
+  assert.equal(b.level, 'moyen');
+  assert.equal(b.label, 'Moyen');
+  assert.deepEqual(b.segments, { answered: 60, pending: 30, late: 10, rejected: 0 });
+  assert.equal(perfBreakdown({ assigned: 5, answered: 4, pending: 1, late: 0, rejected: 0, responseRate: 80 }).level, 'bon');
+  assert.equal(perfBreakdown({ assigned: 4, answered: 1, pending: 2, late: 2, rejected: 1, responseRate: 25 }).label, 'À suivre');
 });

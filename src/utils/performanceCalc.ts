@@ -204,6 +204,37 @@ export function formatDelay(hours: number | null): string {
   return `${Math.round(hours / 24)} j`;
 }
 
+export type PerfLevel = 'bon' | 'moyen' | 'faible' | 'aucun';
+
+export interface PerfBreakdown {
+  level: PerfLevel;
+  label: string;
+  /** Parts en % (somme = 100) : répondues, en attente dans les délais, en retard, rejetées. */
+  segments: { answered: number; pending: number; late: number; rejected: number };
+}
+
+/**
+ * Résumé du niveau de performance d'un employé, à partir de son taux de réponse :
+ * ≥ 80 % « Bon », 50–79 % « Moyen », < 50 % « À suivre ». La barre se découpe en
+ * tâches répondues, en attente (dans les délais), en retard et rejetées.
+ */
+export function perfBreakdown(p: Pick<PersonPerf, 'assigned' | 'answered' | 'pending' | 'late' | 'rejected' | 'responseRate'> | undefined): PerfBreakdown {
+  if (!p || p.assigned === 0 || p.responseRate == null) {
+    return { level: 'aucun', label: 'Aucune tâche', segments: { answered: 0, pending: 0, late: 0, rejected: 0 } };
+  }
+  const pct = (n: number) => (n / p.assigned) * 100;
+  const late = Math.min(p.late, p.pending);
+  const segments = {
+    answered: pct(p.answered),
+    pending: pct(Math.max(0, p.pending - late)),
+    late: pct(late),
+    rejected: pct(Math.max(0, p.rejected)),
+  };
+  const r = p.responseRate;
+  const level: PerfLevel = r >= 80 ? 'bon' : r >= 50 ? 'moyen' : 'faible';
+  return { level, label: level === 'bon' ? 'Bon' : level === 'moyen' ? 'Moyen' : 'À suivre', segments };
+}
+
 export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
   EN_ATTENTE: 'En attente',
   EN_COURS: 'En cours',

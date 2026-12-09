@@ -1,6 +1,7 @@
 import React, { useId, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowDown, faArrowUp } from '@fortawesome/free-solid-svg-icons';
+import { perfBreakdown, PersonPerf } from '../../../services/performanceService';
 
 /** Palette validée (contraste ≥ 3:1, séparation daltonisme OK) — l'identité est aussi portée par la légende. */
 export const SERIES = { received: '#2563eb', answered: '#0d9488' };
@@ -182,6 +183,46 @@ export function Meter({ value, label }: { value: number | null; label: string })
     <div className="pf-meter" role="img" aria-label={`${label} : ${value == null ? 'aucune donnée' : `${value} %`}`}>
       <div className="pf-meter-track"><div className="pf-meter-fill" style={{ width: `${value ?? 0}%` }} /></div>
       <span>{value == null ? '—' : `${value} %`}</span>
+    </div>
+  );
+}
+
+/**
+ * Barre de performance résumée d'un employé : niveau (Bon / Moyen / À suivre), taux de réponse,
+ * et découpage des tâches (répondues, en attente, en retard, rejetées). Le niveau est écrit en
+ * toutes lettres : la couleur n'est jamais le seul indice.
+ */
+export function PerfBar({ perf, name, compact = false }: { perf: PersonPerf | undefined; name: string; compact?: boolean }) {
+  const b = perfBreakdown(perf);
+  if (!perf || b.level === 'aucun') {
+    return (
+      <div className="emp-perfbar is-aucun" role="img" aria-label={`Performance de ${name} : aucune tâche assignée`}>
+        <div className="emp-perfbar-head"><span>Performance</span><strong>Aucune tâche</strong></div>
+        <div className="emp-perfbar-track" />
+      </div>
+    );
+  }
+  const pending = perf.pending - Math.min(perf.late, perf.pending);
+  const parts = [
+    `${perf.answered} répondue${perf.answered > 1 ? 's' : ''}`,
+    pending > 0 ? `${pending} en attente` : '',
+    perf.late > 0 ? `${perf.late} en retard` : '',
+    perf.rejected > 0 ? `${perf.rejected} rejetée${perf.rejected > 1 ? 's' : ''}` : '',
+  ].filter(Boolean);
+  const label = `Performance de ${name} : ${b.label}, ${perf.responseRate} % de réponses sur ${perf.assigned} tâche${perf.assigned > 1 ? 's' : ''} (${parts.join(', ')}).`;
+  return (
+    <div className={`emp-perfbar is-${b.level} ${compact ? 'is-compact' : ''}`} role="img" aria-label={label} title={label}>
+      <div className="emp-perfbar-head">
+        <span>Performance</span>
+        <strong><i className="emp-perfbar-dot" aria-hidden="true" />{b.label} · {perf.responseRate} %</strong>
+      </div>
+      <div className="emp-perfbar-track">
+        {b.segments.answered > 0 && <span className="seg-answered" style={{ width: `${b.segments.answered}%` }} />}
+        {b.segments.pending > 0 && <span className="seg-pending" style={{ width: `${b.segments.pending}%` }} />}
+        {b.segments.late > 0 && <span className="seg-late" style={{ width: `${b.segments.late}%` }} />}
+        {b.segments.rejected > 0 && <span className="seg-rejected" style={{ width: `${b.segments.rejected}%` }} />}
+      </div>
+      {!compact && <div className="emp-perfbar-foot">{parts.join(' · ')}</div>}
     </div>
   );
 }
