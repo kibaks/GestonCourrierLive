@@ -79,7 +79,7 @@ cat > "$PLIST" <<EOF
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
-  <key>ProcessType</key><string>Background</string>
+  <key>ProcessType</key><string>Standard</string>
   <key>StandardOutPath</key><string>$(xml_escape "$LOG")</string>
   <key>StandardErrorPath</key><string>$(xml_escape "$LOG")</string>
 </dict>
@@ -89,7 +89,7 @@ plutil -lint "$PLIST" >/dev/null
 launchctl bootstrap "$DOMAIN" "$PLIST"
 
 # 5. Vérification
-for _ in $(seq 1 15); do
+for _ in $(seq 1 45); do
   if curl -fsS -m 2 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
     echo "Agent de numérisation installé et démarré (http://127.0.0.1:$PORT)."
     echo "Ouvrez l'application : Paramètres > Gestion des scanners > Détecter."
