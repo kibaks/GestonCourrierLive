@@ -16,3 +16,12 @@ test('compatRequestUrl : seules les routes retirées sont redirigées, en recett
   assert.equal(compatRequestUrl(api, 'courriers/../users/orientation-options'), null);
   assert.equal(compatRequestUrl('https://api.armp-courrier.online', 'courriers/abc-1/circuit'), null);
 });
+
+test('compatDirectUrl : orientation en recette seulement', async () => {
+  const { compatDirectUrl } = await import('../src/utils/dispatchServiceUrl.ts');
+  const api = 'https://armp-courrier-recette-api.vercel.app';
+  assert.equal(compatDirectUrl(api, 'assignations', 'POST'), 'https://armp-courrier-recette-dispatch.vercel.app/api/assignations');
+  assert.equal(compatDirectUrl(api, 'assignations', 'GET'), null);
+  assert.equal(compatDirectUrl(api, 'notifications', 'POST'), null);
+  assert.equal(compatDirectUrl('https://api.armp-courrier.online', 'assignations', 'POST'), null);
+});
