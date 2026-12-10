@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "test": "node --test security.test.js discovery/discovery.test.js"
+    "test": "node --test security.test.js discovery/discovery.test.js package.test.js"
   },
   "dependencies": {
     "express": "^4.18.2",
