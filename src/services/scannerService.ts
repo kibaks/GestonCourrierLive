@@ -524,7 +524,7 @@ class ScannerService {
     const backendOk = await checkScannerBackendHealth();
     if (!backendOk) {
       throw new Error(
-        'Le serveur de scan ne répond pas. Démarrez-le (dossier server : node server.js, port 3001) puis vérifiez l\'URL dans Paramètres > Gestion des scanners.'
+        'L\'agent de numérisation ne répond pas sur cet ordinateur. Installez-le depuis Paramètres > Gestion des scanners (bouton « Télécharger l\'agent »), puis réessayez.'
       );
     }
 

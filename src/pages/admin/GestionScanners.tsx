@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { scannerService, Scanner, checkScannerBackendHealth, getScannerServerConfig, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanType, type ScanSource, type ScanOrientation, type ScanPageSize, type ScanImageScaleMode, type ScannerDetectionApproach } from '../../services/scannerService';
 import { userSettingsService } from '../../services/userSettingsService';
+import ScannerAgentDownload from '../../components/scanners/ScannerAgentDownload';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { 
   faPrint,
@@ -578,16 +579,19 @@ const GestionScanners: React.FC = () => {
         <div className="mt-4 p-4 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-3">
           <FontAwesomeIcon icon={faInfoCircle} className="text-amber-600 mt-0.5 flex-shrink-0" />
           <div>
-            <p className="font-medium text-amber-900">Serveur de scan non démarré</p>
+            <p className="font-medium text-amber-900">Agent de numérisation non démarré</p>
             <p className="text-sm text-amber-800 mt-1">
-              Le serveur de scan (port 3001) ne répond pas. Les scanners ne peuvent pas être détectés tant que le serveur n’est pas lancé sur cette machine.
+              L’agent de numérisation ne répond pas sur cet ordinateur : les scanners ne peuvent pas être détectés.
             </p>
-            <p className="text-xs text-amber-700 mt-2">
-              Démarrez le serveur avec : <code className="px-1.5 py-0.5 bg-amber-100 rounded">node server/server.js</code> (dans le dossier du projet), puis cliquez sur <strong>Rafraîchir</strong>.
+            <p className="text-sm text-amber-800 mt-1">
+              S’il n’est pas encore installé sur cet ordinateur, téléchargez-le et installez-le :
             </p>
+            <ScannerAgentDownload compact />
           </div>
         </div>
       )}
+
+      {backendReachable !== false && <ScannerAgentDownload />}
 
       {/* Configuration de l’URL du backend scanner */}
       <div className="mt-4 p-4 bg-blue-50 border border-blue-200 rounded-xl">

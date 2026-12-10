@@ -20,6 +20,18 @@ Les scanners AirScan se numérisent **sans pilote fabricant** (badge « Sans pil
 Un scanner WSD sans eSCL doit être ajouté dans Windows (Paramètres › Imprimantes et scanners) ;
 il passe alors par WIA.
 
+## Le plus simple : double-clic
+
+Téléchargez le paquet depuis l'application (Paramètres › Gestion des scanners › Télécharger
+l'agent), décompressez-le, puis :
+
+- **Windows** : double-cliquez sur `Installer (Windows).cmd`. Si Windows affiche « Windows a
+  protégé votre ordinateur », cliquez sur « Informations complémentaires » puis « Exécuter quand même ».
+- **Mac** : clic droit (ou Ctrl + clic) sur `Installer (Mac).command` › Ouvrir › Ouvrir. Le
+  double-clic simple est refusé par macOS la première fois, car le fichier vient d'Internet.
+
+Le reste de cette notice décrit l'installation en ligne de commande, qui fait la même chose.
+
 ## Installation sur Windows (une fois par poste)
 
 1. Copier le dossier `server` sur le poste.
