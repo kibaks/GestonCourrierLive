@@ -3,13 +3,18 @@ import { FEATURE_UNAVAILABLE, apiErrorMessage, readJson } from '../../utils/apiE
 import { executionMilliseconds, durationLabel, taskDate, timestamp } from '../../utils/workflowTiming';
 import React, { useEffect, useRef, useState } from 'react';
 import { getAuthToken, getBaseUrl } from '../../services/laravelApiService';
+import { compatRequestUrl } from '../../utils/dispatchServiceUrl';
 
 type Step = {requiresAnnotation?:boolean;declencheur?:{orientation?:{annotationId?:string;annotationText?:string;instructions?:string;createdAt:string}};timing?:{urgency:string;allowedHours:number|null;availableAt:string|null;deadline:string|null;isLate:boolean;remainingSeconds:number|null};dureeEstimee?:number|null;dateDebut?:string|null;dateFin?:string|null;createdAt?:string|null;annotations:{id:string;contenu:string;auteurNom?:string;createdAt?:string}[];id:string;etape:string;assigneNom:string;statut:string;ready:boolean;skipped:boolean;blockedReason?:string;canAct:boolean;canReopen:boolean;estCondition:boolean;commentaire?:string;responses?:{id:string;auteurNom:string;message:string;createdAt:string}[]};
 type Entity={id:string;nom:string;parentId?:string|null;type:string};
 type PlanStep={etape:string;assigneNom:string;role:string};
 type Circuit={canConfigureProcedures:boolean;procedureName?:string|null;canAnnotate:boolean;annotationBlockReason:string|null;reference:string;statut:string;canManage:boolean;steps:Step[];entities:Entity[];agents:{id:string;nom:string;entiteId:string}[];plan?:PlanStep[]};
 async function request<T>(path:string,body?:unknown,method='POST',signal?:AbortSignal):Promise<T>{
-  const response=await fetch(`${getBaseUrl()}/api/${path}`,{method:body===undefined?'GET':method,signal,headers:{Accept:'application/json','Content-Type':'application/json',Authorization:`Bearer ${getAuthToken()||''}`},body:body===undefined?undefined:JSON.stringify(body)});
+  const init={method:body===undefined?'GET':method,signal,headers:{Accept:'application/json','Content-Type':'application/json',Authorization:`Bearer ${getAuthToken()||''}`},body:body===undefined?undefined:JSON.stringify(body)};
+  let response=await fetch(`${getBaseUrl()}/api/${path}`,init);
+  // Route retirée de l'API de recette (9 déc.) : repli sur le service compagnon.
+  const compat=response.status===404&&init.method==='GET'?compatRequestUrl(getBaseUrl(),path,(import.meta as {env?:Record<string,string>}).env?.VITE_DISPATCH_URL):null;
+  if(compat)response=await fetch(compat,init);
   const json=await readJson(response);if(!response.ok)throw new Error(apiErrorMessage(response.status,json));return json.data as T;
 }
 const labels:Record<string,string>={EN_ATTENTE:'À faire',EN_COURS:'En cours',TERMINE:'Terminée',REJETE:'À corriger',TRAITE:'Traité',ASSIGNE:'Affecté',EN_TRAITEMENT:'En traitement',ARCHIVE:'Archivé'};
