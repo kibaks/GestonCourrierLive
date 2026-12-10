@@ -29,6 +29,8 @@ l'agent), décompressez-le, puis :
   protégé votre ordinateur », cliquez sur « Informations complémentaires » puis « Exécuter quand même ».
 - **Mac** : clic droit (ou Ctrl + clic) sur `Installer (Mac).command` › Ouvrir › Ouvrir. Le
   double-clic simple est refusé par macOS la première fois, car le fichier vient d'Internet.
+  En cas de message « permission denied » : ouvrez le Terminal, tapez `bash ` (avec l'espace),
+  glissez `Installer (Mac).command` dans la fenêtre, puis appuyez sur Entrée.
 
 Le reste de cette notice décrit l'installation en ligne de commande, qui fait la même chose.
 

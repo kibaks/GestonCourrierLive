@@ -27,6 +27,7 @@ const STEPS: Record<Exclude<Platform, 'other'>, { label: string; steps: React.Re
       <>Ouvrez le fichier téléchargé : il se décompresse tout seul.</>,
       <>Clic droit (ou Ctrl + clic) sur <strong>Installer (Mac).command</strong> › <em>Ouvrir</em> › <em>Ouvrir</em>. Le simple double-clic est refusé la première fois.</>,
       <>Si macOS demande d’autoriser « node » sur le <strong>réseau local</strong>, acceptez.</>,
+      <>En cas de message <em>« permission denied »</em> : ouvrez le Terminal, tapez <code className="px-1 bg-gray-100 rounded">bash</code> suivi d’un espace, glissez <strong>Installer (Mac).command</strong> dans la fenêtre, puis appuyez sur Entrée.</>,
     ],
   },
 };
