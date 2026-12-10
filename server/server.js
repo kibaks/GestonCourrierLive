@@ -1157,7 +1157,7 @@ app.get('/api/scanners/config', (req, res) => {
     recommendedApproach,
     // Mode SANE : sur macOS/Linux, on force SANE pour garantir une prise en charge homogène.
     approaches: (platform === 'darwin' || platform === 'linux')
-      ? [{ value: 'sane', label: 'SANE (obligatoire)', forPlatform: 'darwin,linux' }]
+      ? [{ value: 'sane', label: 'Réseau AirScan + SANE', forPlatform: 'darwin,linux' }]
       : [
           { value: 'auto', label: 'Auto (toutes les méthodes)', forPlatform: null },
           { value: 'network', label: 'Réseau uniquement', forPlatform: null },
@@ -1190,7 +1190,8 @@ app.get('/api/scanners/detect', async (req, res) => {
       if (platform === 'darwin') {
         detectionPromises.push(scannerInterface.detectUSBScanners());
       }
-      if (requestedApproach === 'auto' || requestedApproach === 'network') detectionPromises.push(scannerInterface.detectNetworkScanners({ deep }));
+      // Scanners réseau AirScan (eSCL) : toujours cherchés sur Mac/Linux, SANE étant rarement installé.
+      if (requestedApproach !== 'system') detectionPromises.push(scannerInterface.detectNetworkScanners({ deep }));
     } else if (platform === 'win32') {
       if (approach === 'network') {
         detectionPromises = [scannerInterface.detectNetworkScanners({ deep })];
@@ -1220,18 +1221,22 @@ app.get('/api/scanners/detect', async (req, res) => {
       }
     }
 
-    // IPs déjà couvertes par un scanner SANE (éviter doublon réseau pour même IP)
-    const saneIPs = new Set(allScanners.filter(s => s.type === 'sane' && s.ipAddress).map(s => s.ipAddress));
+    // Même appareil vu par AirScan (eSCL) et par SANE/réseau : on garde AirScan (sans pilote, PDF direct).
+    const ipOf = (s) => s.ipAddress || (String(s.saneDeviceName || '').match(/(\d{1,3}(?:\.\d{1,3}){3})/) || [])[1];
+    const esclIPs = new Set(allScanners.filter(s => s.protocol === 'escl').map(ipOf).filter(Boolean));
+    const saneIPs = new Set(allScanners.filter(s => s.type === 'sane').map(ipOf).filter(Boolean));
 
-    // Déduplication : priorité SANE sur réseau pour une même IP
     const uniqueScanners = [];
     const seen = new Set();
     for (const scanner of allScanners) {
       let key;
-      if (scanner.type === 'sane' && scanner.saneDeviceName) {
+      if (scanner.protocol === 'escl') {
+        key = scanner.id;
+      } else if (scanner.type === 'sane' && scanner.saneDeviceName) {
+        if (esclIPs.has(ipOf(scanner))) continue;
         key = `sane-${scanner.saneDeviceName}`;
       } else if (scanner.type === 'network') {
-        if (saneIPs.has(scanner.ipAddress)) continue;
+        if (esclIPs.has(scanner.ipAddress) || saneIPs.has(scanner.ipAddress)) continue;
         key = `network-${scanner.ipAddress}`;
       } else if (scanner.twainDeviceId) {
         key = `twain-${scanner.twainDeviceId}`;
