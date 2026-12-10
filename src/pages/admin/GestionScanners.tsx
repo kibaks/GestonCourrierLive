@@ -733,7 +733,7 @@ const GestionScanners: React.FC = () => {
         <ul className="text-xs text-emerald-800 space-y-1 list-disc list-inside mb-2">
           <li><strong>Windows :</strong> WIA — ajoutez le scanner Wi‑Fi dans Paramètres &gt; Périphériques &gt; Imprimantes et scanners ; le pilote Windows suffit souvent.</li>
           <li><strong>Linux :</strong> SANE (<code className="px-1 bg-emerald-100 rounded">sane-backends</code>) — open source ; scanners réseau : ajout par IP, backend <code className="px-1 bg-emerald-100 rounded">net</code>.</li>
-          <li><strong>macOS :</strong> SANE (via Homebrew) ou outils système ; scanners Wi‑Fi : ajout par adresse IP.</li>
+          <li><strong>macOS :</strong> scanners réseau AirScan détectés automatiquement et utilisables sans pilote (agent installé avec <code className="px-1 bg-sky-100 rounded">install-agent-mac.sh</code>) ; SANE (Homebrew) en complément pour l’USB.</li>
         </ul>
         <p className="text-[11px] text-emerald-700 mb-3">
           Connectez le scanner (USB ou Wi‑Fi sur le même réseau), assurez-vous qu’il est reconnu par Windows (Périphériques et imprimantes) ou par SANE sur Linux/macOS, puis <strong>Rafraîchir</strong> ou <strong>Ajouter un scanner</strong> (par IP pour un scanner Wi‑Fi sous Linux/macOS). Détails : <code className="px-1 bg-emerald-100 rounded">server/SCAN_SANS_PILOTE_FABRICANT.md</code>.

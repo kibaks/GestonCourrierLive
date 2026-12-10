@@ -1,4 +1,4 @@
-# Agent de numérisation ARMP (Windows)
+# Agent de numérisation ARMP (Windows et Mac)
 
 Petit service local, installé sur chaque poste qui numérise. L'application web l'appelle sur
 `http://127.0.0.1:3001` pour trouver les scanners et numériser.
@@ -10,7 +10,8 @@ Petit service local, installé sur chaque poste qui numérise. L'application web
 | mDNS / AirScan (`_uscan._tcp`) | la plupart des multifonctions réseau récents (HP, Canon, Epson, Brother, Xerox, Ricoh…) |
 | WS-Discovery (WSD) | les scanners réseau que Windows sait voir |
 | Sondage eSCL du réseau local (/24) | les appareils qui n'annoncent rien (lancé seulement si rien d'autre n'est trouvé, ou avec `?deep=1`) |
-| WIA / TWAIN | les scanners USB et ceux déjà ajoutés dans Windows |
+| WIA / TWAIN (Windows) | les scanners USB et ceux déjà ajoutés dans Windows |
+| SANE (Mac, si installé) | les scanners USB pris en charge par SANE |
 
 Chaque scanner réseau est confirmé par ses capacités eSCL (modèle, couleur, résolutions, vitre,
 chargeur, recto-verso) : une imprimante sans scanner ou un routeur ne sont pas listés.
@@ -19,7 +20,7 @@ Les scanners AirScan se numérisent **sans pilote fabricant** (badge « Sans pil
 Un scanner WSD sans eSCL doit être ajouté dans Windows (Paramètres › Imprimantes et scanners) ;
 il passe alors par WIA.
 
-## Installation (une fois par poste)
+## Installation sur Windows (une fois par poste)
 
 1. Copier le dossier `server` sur le poste.
 2. Dans ce dossier, PowerShell (sans droits administrateur) :
@@ -37,6 +38,29 @@ Désinstallation : `install-agent-windows.ps1 -Desinstaller`. Journal : `agent.l
 
 Au premier lancement, le pare-feu Windows peut demander d'autoriser Node.js sur les **réseaux
 privés** : accepter (nécessaire pour recevoir les réponses mDNS / WSD).
+
+## Installation sur Mac (une fois par poste)
+
+1. Copier le dossier `server` sur le Mac.
+2. Dans le Terminal, depuis ce dossier (sans `sudo`) :
+
+   ```bash
+   bash install-agent-mac.sh
+   ```
+
+   Le script utilise Node.js 20+ (installé via Homebrew si besoin, sinon il indique de le prendre
+   sur nodejs.org), copie l'agent dans `~/Library/Application Support/ARMP/AgentNumerisation`,
+   crée un LaunchAgent qui le lance à chaque ouverture de session et le relance s'il s'arrête,
+   puis vérifie qu'il répond.
+3. Si macOS demande d'autoriser « node » à accéder au **réseau local** (macOS 15 et plus) ou à
+   accepter des connexions entrantes, accepter : sinon aucun scanner réseau ne sera trouvé.
+4. Dans l'application : Paramètres › Gestion des scanners › Détecter.
+
+Désinstallation : `bash install-agent-mac.sh --desinstaller`. Journal :
+`~/Library/Logs/ARMP-agent-numerisation.log`.
+
+Sur Mac, un appareil vu à la fois par SANE et par AirScan n'apparaît qu'une fois, en AirScan
+(sans pilote).
 
 ## Sécurité
 

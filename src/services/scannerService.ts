@@ -304,7 +304,9 @@ class ScannerService {
               formats: s.capabilities.formats as any
             }
           }));
-          detectedScanners.push(...adaptedScanners);
+          // Même agent, deuxième appel : ne pas dupliquer (un doublon perdrait le mode AirScan sans pilote).
+          const known = new Set(detectedScanners.map(s => s.id));
+          detectedScanners.push(...adaptedScanners.filter(s => !known.has(s.id)));
         } catch (macError) {
           console.warn('Détection Mac échouée:', macError);
         }
