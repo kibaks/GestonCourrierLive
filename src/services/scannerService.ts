@@ -66,6 +66,10 @@ export interface Scanner {
   twainDeviceId?: string;
   instanceId?: string;
   isCanon?: boolean;
+  /** Scanner réseau AirScan / eSCL détecté automatiquement par l'agent : numérisation sans pilote. */
+  protocol?: 'escl';
+  escl?: { base: string };
+  discoveredBy?: string[];
   capabilities: {
     color: boolean;
     duplex: boolean;
@@ -256,7 +260,8 @@ class ScannerService {
         }
       }
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000); // Timeout porté à 15s (détection WIA/TWAIN)
+      // WIA/TWAIN + recherche réseau (mDNS, WS-Discovery, puis sondage eSCL du sous-réseau si rien n'est annoncé).
+      const timeoutId = setTimeout(() => controller.abort(), 45000);
       const url = new URL(`${getScannerApiBaseUrl()}/api/scanners/detect`);
       if (prefer === true) {
         url.searchParams.set('prefer_system_driver', '1');
@@ -528,7 +533,8 @@ class ScannerService {
       const looksCanon = (scanner.manufacturer?.toLowerCase().includes('canon') ||
                           scanner.name?.toLowerCase().includes('canon') ||
                           scanner.model?.toLowerCase().includes('canon')) ?? false;
-      const effectiveType = (scanner.type === 'network' && looksCanon) ? 'vendor-driver' : (scanner.type || 'vendor-driver');
+      // Un scanner AirScan (eSCL) se numérise sans pilote : ne pas le rediriger vers WIA.
+      const effectiveType = (scanner.type === 'network' && looksCanon && scanner.protocol !== 'escl') ? 'vendor-driver' : (scanner.type || 'vendor-driver');
 
       const response = await fetch(`${getScannerApiBaseUrl()}/api/scanners/${scannerId}/scan`, {
         method: 'POST',

@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { encodeQuery, decodePacket, collectServices } from './dns.js';
+import { esclBaseFromService } from './mdns.js';
+import { parseProbeMatch, probeMessage } from './wsd.js';
+import { parseCapabilities, scanSettingsXml } from './escl.js';
+import { subnetHosts, toScanner } from './index.js';
+
+// Construit une réponse mDNS réaliste (PTR + SRV + TXT + A) avec compression de noms.
+function name(parts) { return Buffer.concat([...parts.map(p => Buffer.concat([Buffer.from([Buffer.byteLength(p)]), Buffer.from(p)])), Buffer.from([0])]); }
+function rr(nameBuf, type, data) { const h = Buffer.alloc(10); h.writeUInt16BE(type, 0); h.writeUInt16BE(0x8001, 2); h.writeUInt32BE(120, 4); h.writeUInt16BE(data.length, 8); return Buffer.concat([nameBuf, h, data]); }
+function response() {
+  const header = Buffer.alloc(12); header.writeUInt16BE(0x8400, 2); header.writeUInt16BE(4, 6);
+  const service = name(['_uscan', '_tcp', 'local']);
+  const instance = name(['Canon iR-ADV C3530', '_uscan', '_tcp', 'local']);
+  const host = name(['canon-dg', 'local']);
+  const srvData = Buffer.concat([Buffer.from([0, 0, 0, 0, 0, 80]), host]);
+  const txt = Buffer.concat(['rs=eSCL', 'ty=Canon iR-ADV C3530 (DG)', 'cs=color,grayscale'].map(s => Buffer.concat([Buffer.from([s.length]), Buffer.from(s)])));
+  return Buffer.concat([header, rr(service, 12, instance), rr(instance, 33, srvData), rr(instance, 16, txt), rr(host, 1, Buffer.from([192, 168, 10, 25]))]);
+}
+
+test('mDNS : requête bien formée pour les services scanner', () => {
+  const q = encodeQuery(['_uscan._tcp.local']);
+  assert.equal(q.readUInt16BE(4), 1);
+  assert.ok(q.includes(Buffer.from('_uscan')));
+});
+
+test('mDNS : décodage et regroupement d’une annonce AirScan', () => {
+  const services = collectServices(decodePacket(response()), ['_uscan._tcp.local']);
+  assert.equal(services.length, 1);
+  assert.equal(services[0].address, '192.168.10.25');
+  assert.equal(services[0].port, 80);
+  assert.equal(services[0].txt.ty, 'Canon iR-ADV C3530 (DG)');
+  assert.equal(esclBaseFromService(services[0]), 'http://192.168.10.25:80/eSCL');
+});
+
+test('mDNS : paquet tronqué rejeté sans planter', () => {
+  assert.throws(() => decodePacket(response().subarray(0, 40)));
+});
+
+test('WSD : sonde et réponse ProbeMatches', () => {
+  assert.match(probeMessage('x'), /wscn:ScanDeviceType/);
+  const xml = `<s:Envelope><s:Body><d:ProbeMatches><d:ProbeMatch><a:EndpointReference><a:Address>urn:uuid:1234</a:Address></a:EndpointReference>
+    <d:Types>wscn:ScanDeviceType wprt:PrintDeviceType</d:Types><d:XAddrs>http://192.168.10.30:5358/wsd/scan</d:XAddrs></d:ProbeMatch></d:ProbeMatches></s:Body></s:Envelope>`;
+  const match = parseProbeMatch(xml);
+  assert.equal(match.address, '192.168.10.30');
+  assert.equal(match.endpoint, 'urn:uuid:1234');
+  assert.equal(parseProbeMatch(xml.replace('wscn:ScanDeviceType', 'wprt:Other')), null);
+});
+
+const CAPS = `<?xml version="1.0"?><scan:ScannerCapabilities xmlns:scan="x" xmlns:pwg="y"><pwg:MakeAndModel>Canon iR-ADV C3530</pwg:MakeAndModel><pwg:SerialNumber>ABC</pwg:SerialNumber>
+<scan:UUID>4509a320-00a0-008f-00b6-00074d0e4f2c</scan:UUID>
+<scan:Platen><scan:PlatenInputCaps><scan:SettingProfiles><scan:SettingProfile><scan:ColorModes><scan:ColorMode>RGB24</scan:ColorMode><scan:ColorMode>Grayscale8</scan:ColorMode></scan:ColorModes>
+<scan:DocumentFormats><pwg:DocumentFormat>application/pdf</pwg:DocumentFormat><pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat></scan:DocumentFormats>
+<scan:SupportedResolutions><scan:DiscreteResolutions><scan:DiscreteResolution><scan:XResolution>150</scan:XResolution></scan:DiscreteResolution><scan:DiscreteResolution><scan:XResolution>300</scan:XResolution></scan:DiscreteResolution><scan:DiscreteResolution><scan:XResolution>600</scan:XResolution></scan:DiscreteResolution></scan:DiscreteResolutions></scan:SupportedResolutions>
+</scan:SettingProfile></scan:SettingProfiles></scan:PlatenInputCaps></scan:Platen><scan:Adf><scan:AdfSimplexInputCaps></scan:AdfSimplexInputCaps><scan:AdfDuplexInputCaps></scan:AdfDuplexInputCaps></scan:Adf></scan:ScannerCapabilities>`;
+
+test('eSCL : lecture des capacités', () => {
+  const caps = parseCapabilities(CAPS);
+  assert.equal(caps.makeAndModel, 'Canon iR-ADV C3530');
+  assert.equal(caps.manufacturer, 'Canon');
+  assert.deepEqual(caps.resolutions, [150, 300, 600]);
+  assert.ok(caps.platen && caps.adf && caps.duplex && caps.color);
+  assert.equal(parseCapabilities('<html>imprimante</html>'), null);
+});
+
+test('eSCL : réglages de numérisation (chargeur, recto-verso, résolution la plus proche)', () => {
+  const caps = parseCapabilities(CAPS);
+  const settings = scanSettingsXml(caps, { source: 'bac', duplex: true, resolution: 250, color: false, pageSize: 'A4' });
+  assert.equal(settings.format, 'application/pdf');
+  assert.ok(settings.feeder);
+  assert.match(settings.xml, /<pwg:InputSource>Feeder</);
+  assert.match(settings.xml, /<scan:XResolution>300</);
+  assert.match(settings.xml, /<scan:ColorMode>Grayscale8</);
+  assert.match(settings.xml, /<scan:Duplex>true</);
+  const platen = scanSettingsXml(caps, { source: 'vitre' });
+  assert.match(platen.xml, /<pwg:InputSource>Platen</);
+  assert.doesNotMatch(platen.xml, /Duplex/);
+});
+
+test('sous-réseau : 253 voisins, poste exclu, adresses automatiques ignorées', () => {
+  const hosts = subnetHosts([{ address: '192.168.10.12', netmask: '255.255.0.0' }, { address: '169.254.3.4', netmask: '255.255.0.0' }]);
+  assert.equal(hosts.length, 253);
+  assert.ok(!hosts.includes('192.168.10.12'));
+  assert.ok(hosts.every(h => h.startsWith('192.168.10.')));
+});
+
+test('fiche scanner exposée à l’application', () => {
+  const s = toScanner('http://192.168.10.25:80/eSCL', parseCapabilities(CAPS), { discoveredBy: ['mdns'] });
+  assert.equal(s.type, 'network');
+  assert.equal(s.ipAddress, '192.168.10.25');
+  assert.deepEqual(s.capabilities.sources, ['vitre', 'bac']);
+  assert.match(s.id, /^escl-[A-Za-z0-9-]+$/);
+});
+
+test('eSCL : numérisation complète contre un scanner simulé (2 pages au chargeur)', async () => {
+  const http = await import('node:http');
+  const { PDFDocument } = await import('pdf-lib');
+  const page = async () => { const d = await PDFDocument.create(); d.addPage([200, 200]); return Buffer.from(await d.save()); };
+  let served = 0, posted = '';
+  const server = http.createServer(async (req, res) => {
+    if (req.url === '/eSCL/ScannerCapabilities') { res.end(CAPS); return; }
+    if (req.method === 'POST' && req.url === '/eSCL/ScanJobs') { for await (const c of req) posted += c; res.writeHead(201, { Location: '/eSCL/ScanJobs/42' }); res.end(); return; }
+    if (req.url === '/eSCL/ScanJobs/42/NextDocument') {
+      if (served >= 2) { res.writeHead(404); res.end(); return; }
+      served++; res.writeHead(200, { 'Content-Type': 'application/pdf' }); res.end(await page()); return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const { esclScan } = await import('./escl.js');
+    const result = await esclScan(`http://127.0.0.1:${server.address().port}/eSCL`, { source: 'bac', resolution: 300 });
+    assert.equal(result.pages, 2);
+    assert.equal(result.mimeType, 'application/pdf');
+    assert.equal((await PDFDocument.load(result.buffer)).getPageCount(), 2);
+    assert.match(posted, /Feeder/);
+  } finally { server.close(); }
+});
