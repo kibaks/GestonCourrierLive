@@ -11,6 +11,7 @@ import { Role } from '../types';
 import { simpleNotificationService } from '../services/simpleNotificationService';
 import { storageSyncService } from '../services/storageSyncService';
 import { laravelApiService } from '../services/laravelApiService';
+import { wakeDispatch } from '../services/dispatchWake';
 import { fetchCourriers } from '../store/slices/courriersSlice';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { useNetworkStatus } from '../context/NetworkStatusContext';
@@ -88,6 +89,13 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const nouveaux = useMemo(() => countNouveauxParMenu(courriersItems), [courriersItems, visitTick]);
   const nouveauxCourriersCount = nouveaux.total;
   const { user, logout, hasRole, lockSession, authReady, locked } = useAuth();
+  // Réveille le service d'envoi (e-mail, WhatsApp) tant qu'un utilisateur est connecté.
+  useEffect(() => {
+    if (!user || locked) return;
+    void wakeDispatch();
+    const id = window.setInterval(() => { if (document.visibilityState === 'visible') void wakeDispatch(); }, 120_000);
+    return () => window.clearInterval(id);
+  }, [user?.id, locked]);
   const courriersError = useSelector((s: RootState) => s.courriers.error);
   // Charger les courriers pour les badges du menu, quelle que soit la page d'arrivée, une fois la session validée.
   const badgeRetries = useRef(0);

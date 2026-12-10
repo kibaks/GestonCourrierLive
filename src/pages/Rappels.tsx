@@ -10,6 +10,7 @@ import { userService } from '../services/userService';
 import { realTimeTaskSyncService } from '../services/realTimeTaskSyncService';
 import { taskCompletionService } from '../services/taskCompletionService';
 import { reminderPayload, reminderError } from '../utils/reminderDispatch';
+import { wakeDispatch } from '../services/dispatchWake';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { 
   faClock, 
@@ -414,6 +415,7 @@ const Rappels: React.FC = () => {
         overdue: rappel.dateRappel.getTime() < Date.now(),
       }));
       setRelancedAt(prev => ({ ...prev, [rappel.id]: new Date() }));
+      void wakeDispatch(0);
       return true;
     } catch (err) {
       setRelanceNotice({ tone: 'bad', text: reminderError(err) });
