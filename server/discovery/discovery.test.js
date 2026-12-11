@@ -154,3 +154,22 @@ test('eSCL : redirection vers un autre appareil refusée', async () => {
     assert.equal(response.status, 301);
   } finally { server.close(); }
 });
+
+test('eSCL : format JPEG demandé au scanner, PDF sinon', () => {
+  const caps = parseCapabilities(CAPS);
+  assert.match(scanSettingsXml(caps, { format: 'JPEG' }).xml, /<pwg:DocumentFormat>image\/jpeg</);
+  assert.match(scanSettingsXml(caps, { format: 'PDF' }).xml, /<pwg:DocumentFormat>application\/pdf</);
+  assert.match(scanSettingsXml(caps, {}).xml, /application\/pdf/);
+});
+
+test('eSCL : orientation paysage / portrait appliquée aux pages', async () => {
+  const { PDFDocument } = await import('pdf-lib');
+  const { applyOrientation } = await import('./escl.js');
+  const pdf = await PDFDocument.create(); pdf.addPage([595, 842]); pdf.addPage([842, 595]);
+  applyOrientation(pdf, 'landscape');
+  assert.deepEqual(pdf.getPages().map(p => p.getRotation().angle), [90, 0]);
+  applyOrientation(pdf, 'portrait');
+  assert.deepEqual(pdf.getPages().map(p => p.getRotation().angle), [0, 90]);
+  applyOrientation(pdf, 'auto');
+  assert.deepEqual(pdf.getPages().map(p => p.getRotation().angle), [0, 90]);
+});

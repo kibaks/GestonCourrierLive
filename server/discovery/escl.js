@@ -1,7 +1,7 @@
 // eSCL (AirScan) : capacités et numérisation sans pilote fabricant.
 import http from 'node:http';
 import https from 'node:https';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, degrees } from 'pdf-lib';
 
 const values = (xml, name) => [...xml.matchAll(new RegExp(`<(?:[\\w-]+:)?${name}>([^<]*)</(?:[\\w-]+:)?${name}>`, 'gi'))].map(m => m[1].trim());
 const first = (xml, name) => values(xml, name)[0] ?? '';
@@ -88,7 +88,9 @@ export function scanSettingsXml(caps, options = {}) {
   const wantsColor = options.color !== false;
   const mode = wantsColor && caps.colorModes.find(m => /RGB24/i.test(m)) || caps.colorModes.find(m => /Grayscale8/i.test(m)) || caps.colorModes[0] || 'RGB24';
   const feeder = options.source === 'bac' && caps.adf;
-  const format = caps.formats.includes('application/pdf') ? 'application/pdf' : 'image/jpeg';
+  // JPEG demandé → image du scanner ; sinon PDF (natif si possible, sinon pages JPEG assemblées).
+  const wantsJpeg = String(options.format || '').toUpperCase() === 'JPEG' && caps.formats.includes('image/jpeg');
+  const format = !wantsJpeg && caps.formats.includes('application/pdf') ? 'application/pdf' : 'image/jpeg';
   const [width, height] = PAGE[options.pageSize] ?? PAGE.A4;
   return {
     format,
@@ -108,7 +110,19 @@ ${feeder && caps.duplex ? `<scan:Duplex>${options.duplex === true}</scan:Duplex>
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/** Numérise et renvoie un PDF (pages fusionnées). */
+/** Oriente les pages : « portrait » ou « paysage » ; « auto » laisse le scanner décider. */
+export function applyOrientation(pdf, orientation) {
+  const wanted = String(orientation || 'auto').toLowerCase();
+  if (!['portrait', 'landscape', 'paysage'].includes(wanted)) return;
+  const landscape = wanted !== 'portrait';
+  for (const page of pdf.getPages()) {
+    const { width, height } = page.getSize();
+    // Page déjà dans le bon sens : droite (0°) ; sinon un quart de tour (90°). Jamais à l'envers.
+    page.setRotation(degrees((width > height) === landscape ? 0 : 90));
+  }
+}
+
+/** Numérise et renvoie un PDF (pages fusionnées), ou une image JPEG pour une seule page demandée en JPEG. */
 export async function esclScan(base, options = {}) {
   const caps = await fetchCapabilities(base, 5000);
   if (!caps) throw new Error('Le scanner ne répond plus (eSCL).');
@@ -134,6 +148,10 @@ export async function esclScan(base, options = {}) {
     if (!feeder) break;
   }
   if (!pages.length) throw new Error(feeder ? 'Aucune page dans le chargeur.' : 'Le scanner n’a renvoyé aucune page.');
+  // Une seule page en JPEG demandée : on rend l'image telle quelle (orientation laissée au scanner).
+  if (String(options.format || '').toUpperCase() === 'JPEG' && pages.length === 1 && /jpe?g/i.test(pages[0].type)) {
+    return { buffer: pages[0].data, mimeType: 'image/jpeg', pages: 1 };
+  }
   const pdf = await PDFDocument.create();
   for (const page of pages) {
     if (/pdf/i.test(page.type)) {
@@ -146,5 +164,6 @@ export async function esclScan(base, options = {}) {
       sheet.drawImage(image, { x: (595.28 - image.width * scale) / 2, y: (841.89 - image.height * scale) / 2, width: image.width * scale, height: image.height * scale });
     }
   }
+  applyOrientation(pdf, options.orientation);
   return { buffer: Buffer.from(await pdf.save()), mimeType: 'application/pdf', pages: pages.length };
 }
