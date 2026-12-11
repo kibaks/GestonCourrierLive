@@ -173,3 +173,31 @@ test('eSCL : orientation paysage / portrait appliquée aux pages', async () => {
   applyOrientation(pdf, 'auto');
   assert.deepEqual(pdf.getPages().map(p => p.getRotation().angle), [0, 90]);
 });
+
+test('macOS : lecture de la sortie « dns-sd -Z »', async () => {
+  const { parseZone, unescapeDnsSd } = await import('./system-mdns.js');
+  const zone = `; comment
+_uscan._tcp                                     PTR     Canon\\032iR2006/2206._uscan._tcp
+Canon\\032iR2006/2206._uscan._tcp                SRV     0 0 80 Canonea286c.local. ; Replace with unicast FQDN of target host
+Canon\\032iR2006/2206._uscan._tcp                TXT     "txtvers=1" "ty=Canon iR2006/2206" "rs=eSCL" "note="
+Orphelin._uscan._tcp                             TXT     "rs=eSCL"`;
+  const services = parseZone(zone, '_uscan._tcp');
+  assert.equal(services.length, 1);
+  assert.deepEqual({ instance: services[0].instance, host: services[0].host, port: services[0].port, rs: services[0].txt.rs, ty: services[0].txt.ty },
+    { instance: 'Canon iR2006/2206', host: 'Canonea286c.local', port: 80, rs: 'eSCL', ty: 'Canon iR2006/2206' });
+  assert.equal(unescapeDnsSd('A\\032B\\.C'), 'A B.C');
+});
+
+test('mémoire des scanners : enregistrés, relus, adresses publiques et anciennes écartées', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { loadMemory, rememberScanners } = await import('./memory.js');
+  const file = join(mkdtempSync(join(tmpdir(), 'mem-')), 'known.json');
+  const now = Date.UTC(2026, 11, 11);
+  rememberScanners([{ name: 'Canon', escl: { base: 'http://192.168.88.250:80/eSCL' } }, { name: 'Public', escl: { base: 'http://8.8.8.8/eSCL' } }], file, now);
+  assert.deepEqual(loadMemory(file, now).map(e => e.name), ['Canon']);
+  assert.equal(loadMemory(file, now + 31 * 24 * 3600 * 1000).length, 0);
+  writeFileSync(file, 'pas du json');
+  assert.deepEqual(loadMemory(file, now), []);
+});
