@@ -25,3 +25,13 @@ test('compatDirectUrl : orientation en recette seulement', async () => {
   assert.equal(compatDirectUrl(api, 'notifications', 'POST'), null);
   assert.equal(compatDirectUrl('https://api.armp-courrier.online', 'assignations', 'POST'), null);
 });
+
+test('compatDirectUrl : numérotation en recette seulement', async () => {
+  const { compatDirectUrl } = await import('../src/utils/dispatchServiceUrl.ts');
+  const api = 'https://armp-courrier-recette-api.vercel.app';
+  assert.equal(compatDirectUrl(api, 'numbering/preview', 'POST'), 'https://armp-courrier-recette-dispatch.vercel.app/api/numbering/preview');
+  assert.equal(compatDirectUrl(api, 'numbering/options', 'GET'), 'https://armp-courrier-recette-dispatch.vercel.app/api/numbering/options');
+  assert.equal(compatDirectUrl(api, 'numbering/settings', 'PUT'), 'https://armp-courrier-recette-dispatch.vercel.app/api/numbering/settings');
+  assert.equal(compatDirectUrl(api, 'numbering/autre', 'GET'), null);
+  assert.equal(compatDirectUrl('https://api.armp-courrier.online', 'numbering/preview', 'POST'), null);
+});

@@ -12,7 +12,10 @@ export function compatRequestUrl(apiBase: string, path: string, configured?: str
 }
 
 /** En recette, l'orientation passe directement par le service compagnon : l'API du 9 déc. n'a plus sa logique. */
+// Numérotation (réglages, options, aperçu des numéros) : absente de l'API du 9 déc.
+const COMPAT_DIRECT = /^numbering\/(?:settings|options|preview)$/;
 export function compatDirectUrl(apiBase: string, path: string, method: string, configured?: string): string | null {
-  const service = path === 'assignations' && method === 'POST' ? dispatchServiceUrl(apiBase, configured) : null;
-  return service ? `${service}/api/assignations` : null;
+  const direct = (path === 'assignations' && method === 'POST') || COMPAT_DIRECT.test(path);
+  const service = direct ? dispatchServiceUrl(apiBase, configured) : null;
+  return service ? `${service}/api/${path}` : null;
 }
