@@ -117,3 +117,40 @@ test('eSCL : numérisation complète contre un scanner simulé (2 pages au charg
     assert.match(posted, /Feeder/);
   } finally { server.close(); }
 });
+
+test('eSCL : redirection vers le même appareil suivie (comme Canon http → https), même requête renvoyée', async () => {
+  const http = await import('node:http');
+  const { PDFDocument } = await import('pdf-lib');
+  const page = async () => { const d = await PDFDocument.create(); d.addPage([200, 200]); return Buffer.from(await d.save()); };
+  let posted = '', served = 0;
+  const secure = http.createServer(async (req, res) => {
+    if (req.url === '/eSCL/ScannerCapabilities') { res.end(CAPS); return; }
+    if (req.method === 'POST' && req.url === '/eSCL/ScanJobs') { for await (const c of req) posted += c; res.writeHead(201, { Location: '/eSCL/ScanJobs/7' }); res.end(); return; }
+    if (req.url === '/eSCL/ScanJobs/7/NextDocument') { if (served++) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'Content-Type': 'application/pdf' }); res.end(await page()); return; }
+    res.writeHead(404); res.end();
+  });
+  await new Promise(r => secure.listen(0, '127.0.0.1', r));
+  const port = secure.address().port;
+  const front = http.createServer((req, res) => {
+    if (req.url === '/eSCL/ScannerCapabilities') { res.end(CAPS); return; }
+    res.writeHead(301, { Location: `http://127.0.0.1:${port}${req.url}` }); res.end();
+  });
+  await new Promise(r => front.listen(0, '127.0.0.1', r));
+  try {
+    const { esclScan } = await import('./escl.js');
+    const result = await esclScan(`http://127.0.0.1:${front.address().port}/eSCL`, { source: 'vitre' });
+    assert.equal(result.pages, 1);
+    assert.match(posted, /<pwg:InputSource>Platen</);
+  } finally { front.close(); secure.close(); }
+});
+
+test('eSCL : redirection vers un autre appareil refusée', async () => {
+  const http = await import('node:http');
+  const server = http.createServer((req, res) => { res.writeHead(301, { Location: 'http://192.0.2.10/eSCL/ScanJobs' }); res.end(); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const { request } = await import('./escl.js');
+    const response = await request(`http://127.0.0.1:${server.address().port}/eSCL/ScanJobs`, { method: 'POST', body: '<x/>' }, 2000);
+    assert.equal(response.status, 301);
+  } finally { server.close(); }
+});

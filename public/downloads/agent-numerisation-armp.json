@@ -13,6 +13,6 @@
   "discovery/dns.js": "7cc6a9f960781865f63be11c18e807ad693e211f187e9cc7aac93d824918adfb",
   "discovery/mdns.js": "a0858dd9069e5490f95715817b3bc5df2c89bff777110c8bb42ac203861a4509",
   "discovery/wsd.js": "9f11eceb01b2588cd501cf106aada9e6169ae00204f255a8103fa162cde2edbf",
-  "discovery/escl.js": "4ac150312130eaf56010b89fea2c62c765cf2368c6e347f3d4d6965ae2d49ab8",
+  "discovery/escl.js": "e78b4992f9114a9bfc3340b71cab1ff90f2004c78b640ec3af2c0bc8acd30bf7",
   "discovery/index.js": "5db9a4ec39983450de0c4f9ad080b9847bf41311971cb99b8fb2fe31be98bc4e"
 }

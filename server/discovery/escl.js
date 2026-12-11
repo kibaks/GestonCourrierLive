@@ -1,4 +1,6 @@
 // eSCL (AirScan) : capacités et numérisation sans pilote fabricant.
+import http from 'node:http';
+import https from 'node:https';
 import { PDFDocument } from 'pdf-lib';
 
 const values = (xml, name) => [...xml.matchAll(new RegExp(`<(?:[\\w-]+:)?${name}>([^<]*)</(?:[\\w-]+:)?${name}>`, 'gi'))].map(m => m[1].trim());
@@ -27,11 +29,43 @@ export function parseCapabilities(xml) {
   };
 }
 
-async function request(url, init = {}, timeoutMs = 4000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try { return await fetch(url, { ...init, signal: controller.signal, redirect: 'manual' }); }
-  finally { clearTimeout(timer); }
+// Requête HTTP(S) vers un scanner du réseau local.
+// - Certificat auto-signé accepté : c'est la norme sur les copieurs (adresses privées uniquement,
+//   seules celles trouvées par la détection de l'agent sont utilisées).
+// - Redirection suivie uniquement vers le même appareil (ex. Canon : http:80 → https:443),
+//   en renvoyant la même requête (méthode et corps).
+export async function request(url, init = {}, timeoutMs = 4000, redirects = 3) {
+  const target = new URL(url);
+  const transport = target.protocol === 'https:' ? https : http;
+  const body = init.body === undefined ? undefined : Buffer.from(init.body);
+  const headers = { ...(init.headers || {}), ...(body ? { 'Content-Length': String(body.length) } : {}) };
+  const response = await new Promise((resolve, reject) => {
+    const req = transport.request(target, { method: init.method || 'GET', headers, timeout: timeoutMs, rejectUnauthorized: false }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode || 0, headers: res.headers, data: Buffer.concat(chunks) }));
+      res.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(new Error('Le scanner ne répond pas (délai dépassé).')));
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+  const location = response.headers.location;
+  if ([301, 302, 303, 307, 308].includes(response.status) && location && redirects > 0) {
+    const next = new URL(location, target);
+    if (next.hostname === target.hostname && ['http:', 'https:'].includes(next.protocol)) {
+      return request(next.toString(), init, timeoutMs, redirects - 1);
+    }
+  }
+  return {
+    url: target.toString(),
+    status: response.status,
+    ok: response.status >= 200 && response.status < 300,
+    headers: { get: name => { const v = response.headers[String(name).toLowerCase()]; return Array.isArray(v) ? v.join(', ') : (v ?? null); } },
+    text: async () => response.data.toString('utf8'),
+    arrayBuffer: async () => response.data.buffer.slice(response.data.byteOffset, response.data.byteOffset + response.data.byteLength),
+  };
 }
 
 /** Interroge `base/ScannerCapabilities` ; null si ce n'est pas un scanner eSCL. */
@@ -88,7 +122,8 @@ export async function esclScan(base, options = {}) {
   if (job.status === 503) throw new Error('Le scanner est occupé. Réessayez dans un instant.');
   if (job.status === 409) throw new Error('Aucun document détecté dans le chargeur.');
   if (job.status !== 201) throw new Error(`Le scanner a refusé la demande (HTTP ${job.status}).`);
-  const location = new URL(job.headers.get('location') || '', base + '/').toString().replace(/\/+$/, '');
+  // Adresse du travail relative à l'adresse finale (après une éventuelle redirection vers HTTPS).
+  const location = new URL(job.headers.get('location') || '', job.url).toString().replace(/\/+$/, '');
   const pages = [];
   for (let guard = 0; guard < 200; guard++) {
     const next = await request(`${location}/NextDocument`, {}, 120000);
