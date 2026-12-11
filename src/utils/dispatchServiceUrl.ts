@@ -15,7 +15,8 @@ export function compatRequestUrl(apiBase: string, path: string, configured?: str
 // Numérotation (réglages, options, aperçu des numéros) : absente de l'API du 9 déc.
 const COMPAT_DIRECT = /^numbering\/(?:settings|options|preview)$/;
 export function compatDirectUrl(apiBase: string, path: string, method: string, configured?: string): string | null {
-  const direct = (path === 'assignations' && method === 'POST') || COMPAT_DIRECT.test(path);
+  // Enregistrement de la messagerie : la lecture existe sur l'API du 9 déc., pas l'enregistrement.
+  const direct = (path === 'assignations' && method === 'POST') || (path === 'communications' && method === 'PUT') || COMPAT_DIRECT.test(path);
   const service = direct ? dispatchServiceUrl(apiBase, configured) : null;
   return service ? `${service}/api/${path}` : null;
 }
