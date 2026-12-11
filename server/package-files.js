@@ -21,6 +21,8 @@ export const PACKAGE_FILES = [
   'discovery/wsd.js',
   'discovery/escl.js',
   'discovery/index.js',
+  'discovery/system-mdns.js',
+  'discovery/memory.js',
 ];
 
 const here = dirname(fileURLToPath(import.meta.url));

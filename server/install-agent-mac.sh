@@ -55,7 +55,7 @@ NPM="$(dirname "$NODE")/npm"
 # 2. Copie des fichiers (sans node_modules, journaux ni documentation)
 stop_agent
 mkdir -p "$TARGET" "$(dirname "$PLIST")" "$(dirname "$LOG")"
-rsync -a --delete --exclude node_modules --exclude '*.log' --exclude '*.md' --exclude .DS_Store "$SOURCE/" "$TARGET/"
+rsync -a --delete --exclude node_modules --exclude known-scanners.json --exclude '*.log' --exclude '*.md' --exclude .DS_Store "$SOURCE/" "$TARGET/"
 
 # 3. Dépendances
 (cd "$TARGET" && PATH="$(dirname "$NODE"):$PATH" "$NPM" ci --omit=dev --no-audit --no-fund >/dev/null)
@@ -89,7 +89,8 @@ plutil -lint "$PLIST" >/dev/null
 launchctl bootstrap "$DOMAIN" "$PLIST"
 
 # 5. Vérification
-for _ in $(seq 1 45); do
+echo "Démarrage de l'agent (jusqu'à 2 minutes la première fois, macOS vérifie les nouveaux fichiers)…"
+for _ in $(seq 1 150); do
   if curl -fsS -m 2 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
     echo "Agent de numérisation installé et démarré (http://127.0.0.1:$PORT)."
     echo "Ouvrez l'application : Paramètres > Gestion des scanners > Détecter."

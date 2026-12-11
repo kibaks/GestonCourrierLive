@@ -4,6 +4,8 @@
 import { discoverMdns, esclBaseFromService, localIPv4 } from './mdns.js';
 import { discoverWsd } from './wsd.js';
 import { fetchCapabilities } from './escl.js';
+import { discoverSystemMdns } from './system-mdns.js';
+import { loadMemory, rememberScanners } from './memory.js';
 
 /** Adresses /24 (au plus) du réseau local, sans l'adresse du poste. */
 export function subnetHosts(interfaces) {
@@ -54,11 +56,13 @@ export function toScanner(base, caps, extra = {}) {
 }
 
 export async function discoverNetworkScanners({ timeoutMs = 2500, deep = false, log = () => {} } = {}) {
-  const [mdns, wsd] = await Promise.all([
+  const [mdns, system, wsd] = await Promise.all([
     discoverMdns({ timeoutMs }).catch(() => []),
+    discoverSystemMdns({ timeoutMs }).catch(() => []),
     discoverWsd({ timeoutMs }).catch(() => []),
   ]);
-  log(`mDNS : ${mdns.length} annonce(s), WSD : ${wsd.length} réponse(s)`);
+  const memory = loadMemory();
+  log(`mDNS : ${mdns.length} annonce(s), système : ${system.length}, WSD : ${wsd.length} réponse(s), mémoire : ${memory.length}`);
   const candidates = new Map(); // base eSCL -> sources
   const add = (base, source, name) => {
     if (!base) return;
@@ -67,7 +71,9 @@ export async function discoverNetworkScanners({ timeoutMs = 2500, deep = false, 
     if (name && !entry.name) entry.name = name;
     candidates.set(base, entry);
   };
-  for (const service of mdns) add(esclBaseFromService(service), 'mdns', service.txt.ty || service.instance.split('._')[0]);
+  for (const service of [...mdns, ...system]) add(esclBaseFromService(service), 'mdns', service.txt.ty || service.instance.split('._')[0]);
+  // Scanners déjà trouvés : revérifiés directement, même si le multicast n'a rien donné cette fois.
+  for (const known of memory) add(known.base, 'mémoire', known.name);
   const wsdOnly = [];
   for (const device of wsd) {
     if (!device.address) continue;
@@ -83,12 +89,14 @@ export async function discoverNetworkScanners({ timeoutMs = 2500, deep = false, 
   }
   const confirmed = [];
   await mapLimit([...candidates.entries()], 12, async ([base, entry]) => {
-    const caps = await fetchCapabilities(base, 3000);
+    // Copieur en veille : réponse parfois lente. Une seconde tentative avant d'écarter.
+    const caps = (await fetchCapabilities(base, 5000)) || (await fetchCapabilities(base, 5000));
     if (caps) confirmed.push(toScanner(base, caps, { name: entry.name, discoveredBy: [...entry.sources] }));
   });
   // Scanners WSD sans eSCL : Windows les installe dans WIA ; on les signale pour le diagnostic.
   const esclHosts = new Set(confirmed.map(s => s.ipAddress));
   const wsdWithoutEscl = wsdOnly.filter(d => !esclHosts.has(d.address)).map(d => ({ address: d.address, endpoint: d.endpoint }));
+  rememberScanners(confirmed);
   const unique = new Map();
   for (const scanner of confirmed) if (!unique.has(scanner.id)) unique.set(scanner.id, scanner);
   return { scanners: [...unique.values()], wsdWithoutEscl };

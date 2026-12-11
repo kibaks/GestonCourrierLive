@@ -66,7 +66,8 @@ Start-ScheduledTask -TaskName $TaskName
 
 # 5. Vérification
 $ok = $false
-for ($i = 0; $i -lt 15 -and -not $ok; $i++) {
+Write-Host "Démarrage de l'agent (jusqu'à 2 minutes la première fois)…"
+for ($i = 0; $i -lt 120 -and -not $ok; $i++) {
   Start-Sleep -Seconds 1
   try { $ok = (Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2).status -eq 'ok' } catch { }
 }
