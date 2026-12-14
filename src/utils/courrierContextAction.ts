@@ -1,26 +1,26 @@
-// Action principale proposée dans l'aperçu d'un courrier, selon le contexte de l'utilisateur.
-export type ContextActionKind = 'orienter' | 'transmettre' | 'annoter' | 'visualiser';
+// Action principale de l'aperçu d'un courrier, selon la règle de gestion :
+// un courrier enregistré s'oriente ; un courrier déjà orienté se visualise et s'annote.
+export type ContextActionKind = 'orienter' | 'annoter';
 export interface ContextAction { kind: ContextActionKind; label: string; title: string; href: string }
 export interface OrientationOptions { initialOrientation?: boolean; targets: { id: string }[] }
 
-const ANNOTATORS = new Set(['DIRECTEUR_GENERAL', 'SUPER_ADMIN']);
+/** Statut d'un courrier enregistré, en attente de sa première orientation. */
+export const AWAITING_ORIENTATION = 'ENREGISTRE';
+// Visualiser / annoter un courrier orienté : DG et directeurs seulement (dans leur périmètre d'accès).
+const ANNOTATORS = new Set(['DIRECTEUR_GENERAL', 'DIRECTEUR']);
 
-/**
- * Orienter (ou transmettre) si le serveur propose des destinataires à cet utilisateur ;
- * sinon annoter (DG) ou visualiser le document du courrier ; sinon aucune action.
- */
-export function courrierContextAction(courrierId: string, input: { orientation?: OrientationOptions | null; hasDocument: boolean; role?: string | null }): ContextAction | null {
+/** Faut-il demander au serveur les destinataires possibles ? Seulement pour un courrier enregistré. */
+export const needsOrientationOptions = (statut?: string | null) => (statut ?? '').toUpperCase() === AWAITING_ORIENTATION;
+
+export function courrierContextAction(courrierId: string, input: { statut?: string | null; orientation?: OrientationOptions | null; hasDocument: boolean; role?: string | null }): ContextAction | null {
   const base = `/courriers/${encodeURIComponent(courrierId)}`;
-  if (input.orientation?.targets?.length) {
-    const initial = input.orientation.initialOrientation !== false;
-    return initial
+  // Courrier enregistré : l'orienter, si le serveur propose des destinataires à cet utilisateur (droit d'orienter).
+  if (needsOrientationOptions(input.statut)) {
+    return input.orientation?.targets?.length
       ? { kind: 'orienter', label: 'Orienter', title: 'Orienter le courrier vers son destinataire', href: `${base}?vue=orienter` }
-      : { kind: 'transmettre', label: 'Transmettre', title: 'Transmettre le courrier à l’étape suivante du circuit', href: `${base}?vue=orienter` };
+      : null;
   }
-  if (input.hasDocument) {
-    return ANNOTATORS.has(input.role ?? '')
-      ? { kind: 'annoter', label: 'Visualiser / Annoter', title: 'Ouvrir le document du courrier pour l’annoter', href: `${base}?vue=annotations` }
-      : { kind: 'visualiser', label: 'Visualiser', title: 'Ouvrir le document du courrier', href: `${base}?vue=annotations` };
-  }
-  return null;
+  // Courrier déjà orienté : visualiser / annoter, réservé au DG et aux directeurs.
+  if (!ANNOTATORS.has(input.role ?? '')) return null;
+  return { kind: 'annoter', label: 'Visualiser / Annoter', title: 'Ouvrir le document du courrier pour le consulter et l’annoter', href: input.hasDocument ? `${base}?vue=annotations` : base };
 }

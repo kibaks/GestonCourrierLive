@@ -13615,7 +13615,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
 
       {/* Modal de résumé du courrier */}
       {showResumeModal && selectedCourrierForResume && (
-        <CourrierDrawer wide suspended={showViewFileModal} title={courrierReferences(selectedCourrierForResume)} description={selectedCourrierForResume.objet?.replace(/<[^>]*>/g,'')} onClose={()=>{setShowResumeModal(false);setSelectedCourrierForResume(null);}} headerActions={<><CourrierContextAction courrierId={selectedCourrierForResume.id} files={dossiersFichiers.get(selectedCourrierForResume.id)} role={user?.role}/><a className="courrier-popout-link" href={`/courriers/${selectedCourrierForResume.id}?mode=popout`} target="_blank" rel="noopener noreferrer" title="Ouvrir le courrier dans une fenêtre séparée"><FontAwesomeIcon icon={faExternalLinkAlt}/><span>Ouvrir à part</span></a></>}>
+        <CourrierDrawer wide suspended={showViewFileModal} title={courrierReferences(selectedCourrierForResume)} description={selectedCourrierForResume.objet?.replace(/<[^>]*>/g,'')} onClose={()=>{setShowResumeModal(false);setSelectedCourrierForResume(null);}} headerActions={<><CourrierContextAction courrierId={selectedCourrierForResume.id} statut={selectedCourrierForResume.statut} files={dossiersFichiers.get(selectedCourrierForResume.id)} role={user?.role}/><a className="courrier-popout-link" href={`/courriers/${selectedCourrierForResume.id}?mode=popout`} target="_blank" rel="noopener noreferrer" title="Ouvrir le courrier dans une fenêtre séparée"><FontAwesomeIcon icon={faExternalLinkAlt}/><span>Ouvrir à part</span></a></>}>
             <div className="courrier-summary-body p-6 flex-1 overflow-y-auto">
               {(() => {
                 const courrier = selectedCourrierForResume;

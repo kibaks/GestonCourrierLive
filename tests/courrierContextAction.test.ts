@@ -1,18 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { courrierContextAction } from '../src/utils/courrierContextAction.ts';
+import { courrierContextAction, needsOrientationOptions } from '../src/utils/courrierContextAction.ts';
 import { selectCourrierDocument } from '../src/utils/courrierDocument.ts';
 
-test('orienter en priorité quand le serveur propose des destinataires', () => {
-  const a = courrierContextAction('c1', { orientation: { targets: [{ id: 'dg' }] }, hasDocument: true, role: 'SECRETAIRE' });
+const targets = { targets: [{ id: 'dg' }] };
+
+test('courrier enregistré : Orienter si l’utilisateur peut orienter, sinon aucun bouton', () => {
+  const a = courrierContextAction('c1', { statut: 'ENREGISTRE', orientation: targets, hasDocument: true, role: 'SECRETAIRE' });
   assert.deepEqual([a?.kind, a?.label, a?.href], ['orienter', 'Orienter', '/courriers/c1?vue=orienter']);
-  assert.equal(courrierContextAction('c1', { orientation: { initialOrientation: false, targets: [{ id: 'x' }] }, hasDocument: false })?.label, 'Transmettre');
+  assert.equal(needsOrientationOptions('ENREGISTRE'), true);
+  assert.equal(courrierContextAction('c1', { statut: 'ENREGISTRE', orientation: { targets: [] }, hasDocument: true, role: 'DIRECTEUR_GENERAL' }), null);
+  assert.equal(courrierContextAction('c1', { statut: 'ENREGISTRE', orientation: null, hasDocument: true, role: 'AGENT' }), null);
 });
 
-test('sinon annoter (DG) ou visualiser le document ; rien sans document', () => {
-  assert.equal(courrierContextAction('c1', { orientation: { targets: [] }, hasDocument: true, role: 'DIRECTEUR_GENERAL' })?.label, 'Visualiser / Annoter');
-  assert.equal(courrierContextAction('c1', { orientation: null, hasDocument: true, role: 'AGENT' })?.label, 'Visualiser');
-  assert.equal(courrierContextAction('c1', { orientation: { targets: [] }, hasDocument: false, role: 'DIRECTEUR_GENERAL' }), null);
+test('courrier orienté : Visualiser / Annoter pour le DG et les directeurs seulement — jamais Orienter', () => {
+  for (const statut of ['ASSIGNE', 'EN_TRAITEMENT', 'TRAITE', 'ARCHIVE']) {
+    assert.equal(needsOrientationOptions(statut), false);
+    for (const role of ['DIRECTEUR_GENERAL', 'DIRECTEUR']) assert.equal(courrierContextAction('c1', { statut, orientation: targets, hasDocument: true, role })?.label, 'Visualiser / Annoter');
+    for (const role of ['SECRETAIRE', 'AGENT', 'CHEF_DIVISION', 'SUPER_ADMIN', null]) assert.equal(courrierContextAction('c1', { statut, orientation: targets, hasDocument: true, role }), null);
+  }
+  assert.equal(courrierContextAction('c1', { statut: 'ASSIGNE', hasDocument: false, role: 'DIRECTEUR' })?.href, '/courriers/c1');
 });
 
 test('la fiche PDF générée n’est jamais prise pour le document du courrier', () => {
