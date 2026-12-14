@@ -1,3 +1,4 @@
+import { selectCourrierDocument } from '../../utils/courrierDocument';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faCalendar, faClock, faDownload, faExpand, faExternalLinkAlt, faFile, faFileAlt, faFileExcel, faFileImage, faFilePdf, faFileWord, faPaperclip, faRotateRight, faEnvelopeOpen, faEnvelope, faArrowDown, faArrowUp } from '@fortawesome/free-solid-svg-icons';
@@ -58,7 +59,8 @@ export default function CourrierQuickView({ courrier, sens, statusLabel, priorit
   const [reloadKey, setReloadKey] = useState(0);
   const list = useMemo(() => orderedFiles(known), [known]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = list.find(f => f.id === selectedId) ?? list[0];
+  // Par défaut : le document du courrier (jamais la fiche PDF générée ni l'accusé de réception), sinon le premier fichier.
+  const selected = list.find(f => f.id === selectedId) ?? selectCourrierDocument(list) ?? list[0];
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [retry, setRetry] = useState(0);
 
