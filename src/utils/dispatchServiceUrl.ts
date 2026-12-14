@@ -19,9 +19,11 @@ export function compatDirectUrl(apiBase: string, path: string, method: string, c
   // Ajout de pièces jointes : l'API du 9 déc. n'a plus que la lecture des fichiers.
   // Pièces jointes : l'API du 9 déc. ne sait plus ni les recevoir ni les lister ; lecture et
   // téléchargement passent aussi par le service compagnon.
+  // Types d'entités : lecture seule (l'API du 9 déc. renvoie une liste vide).
+  const entityTypes = method === 'GET' && /^entite-types(?:\/labels)?$/.test(path);
   const attach = (method === 'POST' || method === 'GET') && /^courriers\/[A-Za-z0-9-]{1,64}\/fichiers$/.test(path)
     || method === 'GET' && /^fichiers\/[A-Za-z0-9-]{1,64}\/download$/.test(path);
-  const direct = (path === 'assignations' && method === 'POST') || (path === 'communications' && method === 'PUT') || attach || COMPAT_DIRECT.test(path);
+  const direct = (path === 'assignations' && method === 'POST') || (path === 'communications' && method === 'PUT') || attach || entityTypes || COMPAT_DIRECT.test(path);
   const service = direct ? dispatchServiceUrl(apiBase, configured) : null;
   return service ? `${service}/api/${path}` : null;
 }

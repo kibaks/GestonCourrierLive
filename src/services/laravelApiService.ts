@@ -1970,7 +1970,7 @@ class LaravelApiService {
   async getEntiteTypesLabels(): Promise<EntiteTypeDefinition[]> {
     if (!this.baseUrl) return [];
     try {
-      const res = await apiFetch(`${this.baseUrl}/api/entite-types/labels`, { method: 'GET', headers: buildHeaders(), cache: 'no-store' });
+      const res = await apiFetch(folderEndpoint(this.baseUrl, 'entite-types/labels', 'GET'), { method: 'GET', headers: buildHeaders(), cache: 'no-store' });
       if (!res.ok) return [];
       const data = await res.json();
       const list = Array.isArray(data?.data) ? data.data : [];
@@ -1984,7 +1984,7 @@ class LaravelApiService {
   async getEntiteTypes(): Promise<EntiteTypeDefinition[]> {
     if (!this.baseUrl) return [];
     try {
-      const res = await apiFetch(`${this.baseUrl}/api/entite-types`, { method: 'GET', headers: buildHeaders(), cache: 'no-store' });
+      const res = await apiFetch(folderEndpoint(this.baseUrl, 'entite-types', 'GET'), { method: 'GET', headers: buildHeaders(), cache: 'no-store' });
       if (!res.ok) return [];
       const data = await res.json();
       const list = Array.isArray(data?.data) ? data.data : [];
