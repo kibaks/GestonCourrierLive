@@ -1277,6 +1277,21 @@ const DetailCourrier: React.FC = () => {
     }
   }, [dossiersFichiers, searchParams]);
 
+  // Accès direct depuis l'aperçu : ?vue=orienter → formulaire d'orientation affiché et sélectionné.
+  useEffect(() => {
+    if (searchParams.get('vue') !== 'orienter') return;
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      const form = document.getElementById('courrier-orientation');
+      if (form) {
+        window.clearInterval(timer);
+        form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        form.querySelector<HTMLSelectElement>('#orientation-target')?.focus({ preventScroll: true });
+      } else if (++tries > 40) window.clearInterval(timer);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [searchParams, id]);
+
   const handleAnnotatorCreated = (created: Annotation) => {
     // Ajout optimiste + rechargement (la Timeline se reconstruit via l'effet sur `annotations`)
     setAnnotations((prev) => [...prev, created]);

@@ -19,7 +19,7 @@ export default function CourrierOrientationPanel({courrierId,onChanged,revision}
   }
   if(!options)return error&&error!==FEATURE_UNAVAILABLE?<p role="alert">{error}</p>:null;
   if(!options.targets.length)return null;
-  return <form className="workflow-circuit-setup" onSubmit={submit} aria-label={options.initialOrientation!==false?'Orientation du courrier':'Transmission dans le circuit'}>
+  return <form id="courrier-orientation" className="workflow-circuit-setup" onSubmit={submit} aria-label={options.initialOrientation!==false?'Orientation du courrier':'Transmission dans le circuit'}>
     <h3>{options.initialOrientation!==false?'Orienter le courrier':'Transmettre dans le circuit'}</h3>
     <p>{options.requiresDgAnnotation?'Affectez le traitement en vous appuyant sur les instructions annotées par le DG.':'Transmettez le courrier au responsable de votre secrétariat.'}</p>
     <fieldset disabled={busy} className="workflow-step-actions">
