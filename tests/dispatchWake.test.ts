@@ -35,5 +35,6 @@ test('compatDirectUrl : numérotation en recette seulement', async () => {
   assert.equal(compatDirectUrl(api, 'numbering/autre', 'GET'), null);
   assert.equal(compatDirectUrl(api, 'communications', 'PUT'), 'https://armp-courrier-recette-dispatch.vercel.app/api/communications');
   assert.equal(compatDirectUrl(api, 'communications', 'GET'), null);
+  assert.equal(compatDirectUrl(api, 'organisation/progress', 'GET'), 'https://armp-courrier-recette-dispatch.vercel.app/api/organisation/progress');
   assert.equal(compatDirectUrl('https://api.armp-courrier.online', 'numbering/preview', 'POST'), null);
 });
