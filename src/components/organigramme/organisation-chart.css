@@ -29,3 +29,5 @@
 .org-chart-section .org-chart-branches{margin-top:0}
 .org-chart-section-title{display:flex;align-items:center;gap:8px;margin:0 0 12px 14px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#334155}
 .org-chart-section-title span{display:inline-grid;place-items:center;min-width:22px;height:20px;padding:0 6px;border-radius:999px;background:#e8effb;color:#1e40af;font-size:11px;letter-spacing:0}
+
+.org-chart-error.is-info{background:#f1f5fb;border-color:#d6e0ee;color:#334155}
