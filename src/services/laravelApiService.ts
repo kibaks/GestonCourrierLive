@@ -996,7 +996,7 @@ class LaravelApiService {
     if (!this.baseUrl) return {};
     const cacheKey = 'GET:folder-map';
     return this.cached(cacheKey, 30000, async () => {
-      const url = `${this.baseUrl}/api/folder-map`;
+      const url = folderEndpoint(this.baseUrl, 'folder-map', 'GET');
       console.log('[Catégories] getFolderMap START:', url);
       const startTime = Date.now();
       const controller = new AbortController();
@@ -1038,7 +1038,7 @@ class LaravelApiService {
   /** PUT /api/folder-map (body: { map: Record<string, string | null> }) */
   async saveFolderMap(userId: string, map: Record<string, string | null>): Promise<void> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée');
-    const url = `${this.baseUrl}/api/folder-map`;
+    const url = folderEndpoint(this.baseUrl, 'folder-map', 'PUT');
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 30000); // Timeout 30s
     try {

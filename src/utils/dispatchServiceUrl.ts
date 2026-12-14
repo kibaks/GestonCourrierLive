@@ -13,7 +13,7 @@ export function compatRequestUrl(apiBase: string, path: string, configured?: str
 
 /** En recette, l'orientation passe directement par le service compagnon : l'API du 9 déc. n'a plus sa logique. */
 // Numérotation (réglages, options, aperçu des numéros) : absente de l'API du 9 déc.
-const COMPAT_DIRECT = /^(?:numbering\/(?:settings|options|preview)|organisation\/progress|folders(?:\/[A-Za-z0-9-]{1,64})?)$/;
+const COMPAT_DIRECT = /^(?:numbering\/(?:settings|options|preview)|organisation\/progress|folders(?:\/[A-Za-z0-9-]{1,64})?|folder-map)$/;
 export function compatDirectUrl(apiBase: string, path: string, method: string, configured?: string): string | null {
   // Enregistrement de la messagerie : la lecture existe sur l'API du 9 déc., pas l'enregistrement.
   // Ajout de pièces jointes : l'API du 9 déc. n'a plus que la lecture des fichiers.

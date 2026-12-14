@@ -43,5 +43,6 @@ test('compatDirectUrl : numérotation en recette seulement', async () => {
   assert.equal(compatDirectUrl(api, 'courriers/abc-1/fichiers', 'GET'), 'https://armp-courrier-recette-dispatch.vercel.app/api/courriers/abc-1/fichiers');
   assert.equal(compatDirectUrl(api, 'fichiers/abc-1/download', 'GET'), 'https://armp-courrier-recette-dispatch.vercel.app/api/fichiers/abc-1/download');
   assert.equal(compatDirectUrl(api, 'courriers/abc-1/fichiers', 'DELETE'), null);
+  assert.equal(compatDirectUrl(api, 'folder-map', 'PUT'), 'https://armp-courrier-recette-dispatch.vercel.app/api/folder-map');
   assert.equal(compatDirectUrl('https://api.armp-courrier.online', 'numbering/preview', 'POST'), null);
 });
