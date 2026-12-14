@@ -23,7 +23,7 @@ export function compatDirectUrl(apiBase: string, path: string, method: string, c
   const entityTypes = method === 'GET' && /^entite-types(?:\/labels)?$/.test(path);
   const attach = (method === 'POST' || method === 'GET') && /^courriers\/[A-Za-z0-9-]{1,64}\/fichiers$/.test(path)
     || method === 'GET' && /^fichiers\/[A-Za-z0-9-]{1,64}\/download$/.test(path);
-  const direct = (path === 'assignations' && method === 'POST') || (path === 'communications' && method === 'PUT') || attach || entityTypes || COMPAT_DIRECT.test(path);
+  const direct = (path === 'assignations' && method === 'POST') || (path === 'communications' && method === 'PUT') || (path === 'profile' && method === 'PUT') || attach || entityTypes || COMPAT_DIRECT.test(path);
   const service = direct ? dispatchServiceUrl(apiBase, configured) : null;
   return service ? `${service}/api/${path}` : null;
 }
