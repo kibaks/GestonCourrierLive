@@ -8,7 +8,7 @@ import { courrierContextAction, needsOrientationOptions, type OrientationOptions
 
 type FileEntry = { id: string; nom: string; type: string; parentId?: string | null; extension?: string | null; chemin?: string | null; estAccuseReception?: boolean };
 
-/** Bouton de l'aperçu : Orienter un courrier enregistré ; Visualiser / Annoter un courrier orienté (DG, directeurs). */
+/** Bouton de l'aperçu : Orienter un courrier enregistré ; Visualiser / Annoter un courrier orienté (DG, directeurs, chefs de division et de service). */
 export default function CourrierContextAction({ courrierId, statut, files, role }: { courrierId: string; statut?: string | null; files?: readonly FileEntry[]; role?: string | null }) {
   const [orientation, setOrientation] = useState<OrientationOptions | null | undefined>(undefined);
   const awaiting = needsOrientationOptions(statut);

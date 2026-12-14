@@ -13,11 +13,11 @@ test('courrier enregistré : Orienter si l’utilisateur peut orienter, sinon au
   assert.equal(courrierContextAction('c1', { statut: 'ENREGISTRE', orientation: null, hasDocument: true, role: 'AGENT' }), null);
 });
 
-test('courrier orienté : Visualiser / Annoter pour le DG et les directeurs seulement — jamais Orienter', () => {
+test('courrier orienté : Visualiser / Annoter pour DG, directeurs, chefs de division et de service — jamais Orienter', () => {
   for (const statut of ['ASSIGNE', 'EN_TRAITEMENT', 'TRAITE', 'ARCHIVE']) {
     assert.equal(needsOrientationOptions(statut), false);
-    for (const role of ['DIRECTEUR_GENERAL', 'DIRECTEUR']) assert.equal(courrierContextAction('c1', { statut, orientation: targets, hasDocument: true, role })?.label, 'Visualiser / Annoter');
-    for (const role of ['SECRETAIRE', 'AGENT', 'CHEF_DIVISION', 'SUPER_ADMIN', null]) assert.equal(courrierContextAction('c1', { statut, orientation: targets, hasDocument: true, role }), null);
+    for (const role of ['DIRECTEUR_GENERAL', 'DIRECTEUR', 'CHEF_DIVISION', 'CHEF_SERVICE']) assert.equal(courrierContextAction('c1', { statut, orientation: targets, hasDocument: true, role })?.label, 'Visualiser / Annoter');
+    for (const role of ['SECRETAIRE', 'AGENT', 'CHEF_BUREAU', 'SUPER_ADMIN', null]) assert.equal(courrierContextAction('c1', { statut, orientation: targets, hasDocument: true, role }), null);
   }
   assert.equal(courrierContextAction('c1', { statut: 'ASSIGNE', hasDocument: false, role: 'DIRECTEUR' })?.href, '/courriers/c1');
 });

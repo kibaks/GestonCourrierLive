@@ -6,8 +6,9 @@ export interface OrientationOptions { initialOrientation?: boolean; targets: { i
 
 /** Statut d'un courrier enregistré, en attente de sa première orientation. */
 export const AWAITING_ORIENTATION = 'ENREGISTRE';
-// Visualiser / annoter un courrier orienté : DG et directeurs seulement (dans leur périmètre d'accès).
-const ANNOTATORS = new Set(['DIRECTEUR_GENERAL', 'DIRECTEUR']);
+// Visualiser / annoter un courrier orienté : DG, directeurs, chefs de division et chefs de service
+// (chacun dans son périmètre d'accès).
+const ANNOTATORS = new Set(['DIRECTEUR_GENERAL', 'DIRECTEUR', 'CHEF_DIVISION', 'CHEF_SERVICE']);
 
 /** Faut-il demander au serveur les destinataires possibles ? Seulement pour un courrier enregistré. */
 export const needsOrientationOptions = (statut?: string | null) => (statut ?? '').toUpperCase() === AWAITING_ORIENTATION;
@@ -20,7 +21,7 @@ export function courrierContextAction(courrierId: string, input: { statut?: stri
       ? { kind: 'orienter', label: 'Orienter', title: 'Orienter le courrier vers son destinataire', href: `${base}?vue=orienter` }
       : null;
   }
-  // Courrier déjà orienté : visualiser / annoter, réservé au DG et aux directeurs.
+  // Courrier déjà orienté : visualiser / annoter, réservé aux responsables (DG, directeurs, chefs).
   if (!ANNOTATORS.has(input.role ?? '')) return null;
   return { kind: 'annoter', label: 'Visualiser / Annoter', title: 'Ouvrir le document du courrier pour le consulter et l’annoter', href: input.hasDocument ? `${base}?vue=annotations` : base };
 }
