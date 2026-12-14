@@ -17,7 +17,10 @@ const COMPAT_DIRECT = /^(?:numbering\/(?:settings|options|preview)|organisation\
 export function compatDirectUrl(apiBase: string, path: string, method: string, configured?: string): string | null {
   // Enregistrement de la messagerie : la lecture existe sur l'API du 9 déc., pas l'enregistrement.
   // Ajout de pièces jointes : l'API du 9 déc. n'a plus que la lecture des fichiers.
-  const attach = method === 'POST' && /^courriers\/[A-Za-z0-9-]{1,64}\/fichiers$/.test(path);
+  // Pièces jointes : l'API du 9 déc. ne sait plus ni les recevoir ni les lister ; lecture et
+  // téléchargement passent aussi par le service compagnon.
+  const attach = (method === 'POST' || method === 'GET') && /^courriers\/[A-Za-z0-9-]{1,64}\/fichiers$/.test(path)
+    || method === 'GET' && /^fichiers\/[A-Za-z0-9-]{1,64}\/download$/.test(path);
   const direct = (path === 'assignations' && method === 'POST') || (path === 'communications' && method === 'PUT') || attach || COMPAT_DIRECT.test(path);
   const service = direct ? dispatchServiceUrl(apiBase, configured) : null;
   return service ? `${service}/api/${path}` : null;

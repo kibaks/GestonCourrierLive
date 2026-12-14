@@ -617,7 +617,7 @@ class LaravelApiService {
   async getCourrierFiles(courrierId: string): Promise<any[]> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée (VITE_LARAVEL_API_URL)');
     
-    const url = `${this.baseUrl}/api/courriers/${encodeURIComponent(courrierId)}/fichiers`;
+    const url = folderEndpoint(this.baseUrl, `courriers/${encodeURIComponent(courrierId)}/fichiers`, 'GET');
     const res = await apiFetch(url, { headers: buildHeaders() });
     if (!res.ok) {
       const text = await res.text();
@@ -633,7 +633,7 @@ class LaravelApiService {
     if (!this.baseUrl) return [];
     const cacheKey = `GET:fichiers:${courrierId}`;
     return this.cached(cacheKey, 15000, async () => {
-      const url = `${this.baseUrl}/api/courriers/${encodeURIComponent(courrierId)}/fichiers`;
+      const url = folderEndpoint(this.baseUrl, `courriers/${encodeURIComponent(courrierId)}/fichiers`, 'GET');
       const res = await apiFetch(url, { method: 'GET', headers: buildHeaders() });
       if (!res.ok) {
         const text = await res.text();
@@ -799,7 +799,7 @@ class LaravelApiService {
   /** URL de téléchargement d'un fichier (API Laravel) */
   getFichierDownloadUrl(id: string): string {
     if (!this.baseUrl) return '';
-    return `${this.baseUrl}/api/fichiers/${encodeURIComponent(id)}/download`;
+    return folderEndpoint(this.baseUrl, `fichiers/${encodeURIComponent(id)}/download`, 'GET');
   }
 
   /** Récupérer le fichier en blob (avec auth) pour affichage ou téléchargement côté client */
