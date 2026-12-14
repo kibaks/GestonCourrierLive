@@ -14,6 +14,8 @@ export interface NumberingData {
   settings: { enabled: boolean; organisation: string; timezone: string; rules: NumberingRule[] };
   entities: NumberingEntity[];
   types?: Record<string, string>;
+  /** Registre du compte connecté (son entité), appliqué par le serveur quand aucune entité n'est envoyée. */
+  defaultEntityId?: string | null;
 }
 export async function numberingRequest<T>(path: string, body?: unknown, method = 'POST', signal?: AbortSignal): Promise<T> {
   const base = getBaseUrl();
