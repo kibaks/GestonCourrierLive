@@ -710,7 +710,7 @@ class LaravelApiService {
     options?: { parentId?: string; estAccuseReception?: boolean; creePar?: string }
   ): Promise<CategorieFichier> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée (VITE_LARAVEL_API_URL). Démarrez l\'API et définissez l\'URL dans .env.');
-    const url = `${this.baseUrl}/api/courriers/${encodeURIComponent(courrierId)}/fichiers`;
+    const url = folderEndpoint(this.baseUrl, `courriers/${encodeURIComponent(courrierId)}/fichiers`, 'POST');
 
     const base64 = await this.fileToBase64(file);
     const body: Record<string, unknown> = {
@@ -764,7 +764,7 @@ class LaravelApiService {
     options?: { parentId?: string; creePar?: string }
   ): Promise<CategorieFichier> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée (VITE_LARAVEL_API_URL)');
-    const url = `${this.baseUrl}/api/courriers/${encodeURIComponent(courrierId)}/fichiers`;
+    const url = folderEndpoint(this.baseUrl, `courriers/${encodeURIComponent(courrierId)}/fichiers`, 'POST');
     const res = await apiFetch(url, {
       method: 'POST',
       headers: buildHeaders(),
