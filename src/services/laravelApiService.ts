@@ -1,3 +1,4 @@
+import { compatDirectUrl } from '../utils/dispatchServiceUrl';
 import {annotationsForContext} from '../utils/annotationScope';
 import {apiValidationError} from '../utils/apiValidationError';
 import { createSessionFetch } from './sessionFetch';
@@ -135,6 +136,12 @@ export const refreshAuthToken = async (): Promise<string | null> => {
 
   return refreshInFlight;
 };
+
+/** Catégories : en recette, servies par le service compagnon (l'API du 9 déc. refuse leur création). */
+function folderEndpoint(base: string, path: string, method: string): string {
+  const env = (import.meta as { env?: Record<string, string> }).env?.VITE_DISPATCH_URL;
+  return compatDirectUrl(base, path, method, env) ?? `${base}/api/${path}`;
+}
 
 export const apiFetch = createSessionFetch({
   baseUrl: getBaseUrl,
@@ -910,7 +917,7 @@ class LaravelApiService {
     if (!this.baseUrl) return [];
     const cacheKey = `GET:folders:${userId}`;
     return this.cached(cacheKey, 30000, async () => {
-      const url = `${this.baseUrl}/api/folders?user_id=${encodeURIComponent(userId)}`;
+      const url = `${folderEndpoint(this.baseUrl, 'folders', 'GET')}?user_id=${encodeURIComponent(userId)}`;
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 90000); // Timeout 90s
       try {
@@ -934,7 +941,7 @@ class LaravelApiService {
   /** POST /api/folders */
   async createFolder(body: { name: string; parentId?: string | null; color?: string | null; visibility?: 'dg' | 'direction' | 'service' | 'private' }): Promise<{ id: string; name: string; parentId?: string | null; createdAt: string; updatedAt: string; userId?: string; color?: string | null; visibility?: string; direction?: string | null; service?: string | null }> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée');
-    const url = `${this.baseUrl}/api/folders`;
+    const url = folderEndpoint(this.baseUrl, 'folders', 'POST');
     const res = await apiFetch(url, {
       method: 'POST',
       headers: buildHeaders(),
@@ -953,7 +960,7 @@ class LaravelApiService {
   /** PUT /api/folders/:id */
   async updateFolder(id: string, body: { name?: string; parentId?: string | null; color?: string | null; visibility?: 'dg' | 'direction' | 'service' | 'private' }): Promise<void> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée');
-    const url = `${this.baseUrl}/api/folders/${encodeURIComponent(id)}`;
+    const url = folderEndpoint(this.baseUrl, `folders/${encodeURIComponent(id)}`, 'PUT');
     const res = await apiFetch(url, {
       method: 'PUT',
       headers: buildHeaders(),
@@ -970,7 +977,7 @@ class LaravelApiService {
   /** DELETE /api/folders (body: { ids: string[] }) */
   async deleteFolders(ids: string[]): Promise<void> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée');
-    const url = `${this.baseUrl}/api/folders`;
+    const url = folderEndpoint(this.baseUrl, 'folders', 'DELETE');
     const res = await apiFetch(url, {
       method: 'DELETE',
       headers: buildHeaders(),
