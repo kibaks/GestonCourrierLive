@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { categorieFichierService } from '../../services/categorieFichierService';
 import { laravelApiService } from '../../services/laravelApiService';
 import type { CategorieFichier } from '../../types';
-import { selectCourrierDocument } from '../../utils/courrierDocument';
+import { courrierPreviewPath, selectCourrierDocument } from '../../utils/courrierDocument';
 
 type Preview = { url: string; kind: 'pdf' | 'image' | 'download' };
 
@@ -45,7 +45,7 @@ function DocumentPreview({ file, courrierId, canOpenAnnotator }: {
       {preview.kind !== 'download' && canOpenAnnotator && (
         <Link
           className="inline-flex items-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-          to={`/courriers/${encodeURIComponent(courrierId)}?vue=annotations&fichier=${encodeURIComponent(file.id)}`}
+          to={courrierPreviewPath(courrierId, file.id)}
         >Visualiser/Annoter</Link>
       )}
       <a className="inline-flex items-center rounded-lg border border-surface-200 px-4 py-2 text-sm" href={preview.url} download={file.nom}>
