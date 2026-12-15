@@ -5,7 +5,7 @@ import { markCourrierRead } from '../services/courrierReadService';
 import { courrierReferences, courrierSearchReferences } from '../utils/courrierReferences';
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, Link, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { courrierService } from '../services/courrierService';
 import { userService } from '../services/userService';
@@ -188,6 +188,7 @@ const accuseGenSessionCache = new Set<string>();
 const DetailCourrier: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
+  const { key: navigationKey } = useLocation();
   const navigate = useNavigate();
   const { user, hasRole, authReady, locked } = useAuth();
   
@@ -202,6 +203,8 @@ const DetailCourrier: React.FC = () => {
   const [annotatorPage, setAnnotatorPage] = useState<number>(1);
   const [annotatorBlobUrl, setAnnotatorBlobUrl] = useState<string>('');
   const [annotatorLoading, setAnnotatorLoading] = useState<boolean>(false);
+  const annotatorRequestRef = React.useRef(0);
+  const openedAnnotationNavigationRef = React.useRef<string | null>(null);
   // ——— P10 : cible de l'étape workflow créée avec les annotations (DG) ———
   // '' = cible par défaut (enregistreur du courrier) ; 'ent:<id>' = entité
   // (direction / division / service / …) ; 'user:<id>' = utilisateur précis.
@@ -1233,49 +1236,59 @@ const DetailCourrier: React.FC = () => {
     return e ? { type: 'ENTITE', id, nom: e.nom } : null;
   };
 
+  useEffect(() => () => {
+    annotatorRequestRef.current += 1;
+    openedAnnotationNavigationRef.current = null;
+  }, []);
+
+  useEffect(() => () => {
+    if (annotatorBlobUrl) URL.revokeObjectURL(annotatorBlobUrl);
+  }, [annotatorBlobUrl]);
+
   const openDocumentAnnotator = async (fichier: CategorieFichier, page = 1) => {
-    if (!fichier) return;
+    const request = ++annotatorRequestRef.current;
     setAnnotatorFile(fichier);
     setAnnotatorPage(page);
     setAnnotatorLoading(true);
     setAnnotatorBlobUrl('');
     try {
       const blob = await laravelApiService.fetchFichierBlob(fichier.id);
-      setAnnotatorBlobUrl(URL.createObjectURL(blob));
-    } catch (e) {
-      console.error('[DetailCourrier] Chargement PDF annotateur:', e);
+      if (request === annotatorRequestRef.current) setAnnotatorBlobUrl(URL.createObjectURL(blob));
+    } catch (error) {
+      if (request !== annotatorRequestRef.current) return;
+      console.error('[DetailCourrier] Chargement du document à annoter :', error);
       setAnnotatorFile(null);
-      showAlert('Impossible de charger le PDF pour annotation', 'error');
+      showAlert('Impossible de charger le document à annoter', 'error');
     } finally {
-      setAnnotatorLoading(false);
+      if (request === annotatorRequestRef.current) setAnnotatorLoading(false);
     }
   };
 
   const closeDocumentAnnotator = () => {
-    if (annotatorBlobUrl) URL.revokeObjectURL(annotatorBlobUrl);
+    annotatorRequestRef.current += 1;
+    setAnnotatorLoading(false);
     setAnnotatorBlobUrl('');
     setAnnotatorFile(null);
-    setAnnTarget(''); // P10 : la cible ne survit pas à la session de visionneuse
+    setAnnTarget('');
   };
 
-  const autoAnnotatedRef = React.useRef<string | null>(null);
   useEffect(() => {
     if (searchParams.get('vue') !== 'annotations' || !id) {
-      autoAnnotatedRef.current = null;
+      openedAnnotationNavigationRef.current = null;
       return;
     }
-    const requestedFile = searchParams.get('fichier');
-    const key = `${id}:${requestedFile ?? ''}`;
-    if (autoAnnotatedRef.current === key) return;
-    const candidates = requestedFile
-      ? dossiersFichiers.filter(item => item.type !== 'fichier' || item.id === requestedFile)
+    if (openedAnnotationNavigationRef.current === navigationKey) return;
+
+    const requestedFileId = searchParams.get('fichier');
+    const entries = requestedFileId
+      ? dossiersFichiers.filter(item => item.type !== 'fichier' || item.id === requestedFileId)
       : dossiersFichiers;
-    const file = selectCourrierDocument(candidates);
-    if (file) {
-      autoAnnotatedRef.current = key;
-      void openDocumentAnnotator(file);
-    }
-  }, [dossiersFichiers, id, searchParams]);
+    const file = selectCourrierDocument(entries);
+    if (!file) return;
+
+    openedAnnotationNavigationRef.current = navigationKey;
+    void openDocumentAnnotator(file);
+  }, [dossiersFichiers, id, navigationKey, searchParams]);
 
   const handleAnnotatorCreated = (created: Annotation) => {
     // Ajout optimiste + rechargement (la Timeline se reconstruit via l'effet sur `annotations`)
