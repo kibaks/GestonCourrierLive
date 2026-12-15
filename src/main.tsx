@@ -150,6 +150,7 @@ function AppContent() {
               </ProtectedRoute>
             }
           />
+          <Route path="/courriers/:id/previsualisation" element={<ProtectedRoute><DetailCourrier previewOnly /></ProtectedRoute>} />
           <Route
             path="/courriers/:id"
             element={

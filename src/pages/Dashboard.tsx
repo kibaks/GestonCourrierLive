@@ -1,3 +1,4 @@
+import { courrierPreviewPath } from '../utils/courrierDocument';
 import { courrierReferences, courrierSearchReferences } from '../utils/courrierReferences';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -1935,11 +1936,11 @@ minute: '2-digit'
                     } ${selectedCourriers.has(courrier.id) ? 'border-l-4 border-l-blue-500' : 'border-l-4 border-l-transparent'}`}
                     onClick={() => {
                       // P8 — Accès direct : courrier avec PDF/image → visionneuse
-                      // d'annotation (?vue=annotations) ; sinon → détail (comportement d'avant)
+                      // d'annotation (page de prévisualisation) ; sinon → détail (comportement d'avant)
                       const main = getMainFile(courrier);
                       const ext = main ? (main.split('.').pop() || '').toLowerCase() : '';
                       if (['pdf', 'jpg', 'jpeg', 'png'].includes(ext)) {
-                        navigate(`/courriers/${courrier.id}?vue=annotations`);
+                        navigate(courrierPreviewPath(courrier.id));
                       } else {
                         navigate(`/courriers/${courrier.id}`);
                       }

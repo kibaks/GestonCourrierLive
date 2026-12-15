@@ -12,6 +12,11 @@ async function request<T>(path:string,body?:unknown,method='POST',signal?:AbortS
   const response=await fetch(`${getBaseUrl()}/api/${path}`,{method:body===undefined?'GET':method,signal,headers:{Accept:'application/json','Content-Type':'application/json',Authorization:`Bearer ${getAuthToken()||''}`},body:body===undefined?undefined:JSON.stringify(body)});
   const json=await readJson(response);if(!response.ok)throw new Error(apiErrorMessage(response.status,json));return json.data as T;
 }
+export function getCourrierAnnotationAccess(courrierId: string, signal: AbortSignal) {
+  return request<Pick<Circuit, 'canAnnotate' | 'annotationBlockReason'>>(
+    `courriers/${encodeURIComponent(courrierId)}/circuit`, undefined, 'GET', signal,
+  );
+}
 const labels:Record<string,string>={EN_ATTENTE:'À faire',EN_COURS:'En cours',TERMINE:'Terminée',REJETE:'À corriger',TRAITE:'Traité',ASSIGNE:'Affecté',EN_TRAITEMENT:'En traitement',ARCHIVE:'Archivé'};
 export default function CourrierWorkflowPanel({courrierId,onChanged,onAccessChange}:{courrierId:string;onChanged?:(statut:string)=>void;onAccessChange?:(allowed:boolean,reason:string|null)=>void}){
   const [data,setData]=useState<Circuit|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[revision,setRevision]=useState(0),[busy,setBusy]=useState(false);

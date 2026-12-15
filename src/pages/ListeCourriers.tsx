@@ -1,3 +1,4 @@
+import { courrierPreviewPath } from '../utils/courrierDocument';
 import {courrierStatusLabel, courrierCycleStatuses, matchesCourrierStatus, canOrientListedCourrier} from '../utils/courrierStatus';
 import CourrierDrawer from '../components/courriers/CourrierDrawer';
 import CourrierDrawerDocuments from '../components/courriers/CourrierDrawerDocuments';
@@ -8120,7 +8121,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
   };
 
   const toggleRowDetails = (id: string) => { if (!rowDetails.has(id) && user?.id) void markCourrierRead(id, user.id).catch(error => console.warn('Lecture non enregistrée', error)); setRowDetails(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; }); };
-  const renderCompactSummary = (courrier: Courrier) => <CourrierSummary courrier={courrier} objet={getCourrierObjet(courrier)} status={getStatutLabel(courrier.statut)} date={getDynamicReceptionDateValue(courrier) || courrier.dateReception} urgent={(mapToPriorite(getDynamicPriorityValue(courrier)) || courrier.priorite) === Priorite.URGENTE} highPriority={(mapToPriorite(getDynamicPriorityValue(courrier)) || courrier.priorite) === Priorite.HAUTE} files={(filesCounts.get(courrier.id)?.nbFichiers || 0) + (filesCounts.get(courrier.id)?.nbCategories || 0)} onDetails={() => toggleRowDetails(courrier.id)} onFiles={() => toggleExpand(courrier.id)} onOpen={() => { const main = getMainFile(courrier); const extension = main?.split('.').pop()?.toLowerCase(); if (extension && ['pdf','jpg','jpeg','png'].includes(extension)) navigate(`/courriers/${courrier.id}?vue=annotations`); else { setSelectedCourrierForResume(courrier); setShowResumeModal(true); } }} />;
+  const renderCompactSummary = (courrier: Courrier) => <CourrierSummary courrier={courrier} objet={getCourrierObjet(courrier)} status={getStatutLabel(courrier.statut)} date={getDynamicReceptionDateValue(courrier) || courrier.dateReception} urgent={(mapToPriorite(getDynamicPriorityValue(courrier)) || courrier.priorite) === Priorite.URGENTE} highPriority={(mapToPriorite(getDynamicPriorityValue(courrier)) || courrier.priorite) === Priorite.HAUTE} files={(filesCounts.get(courrier.id)?.nbFichiers || 0) + (filesCounts.get(courrier.id)?.nbCategories || 0)} onDetails={() => toggleRowDetails(courrier.id)} onFiles={() => toggleExpand(courrier.id)} onOpen={() => { const main = getMainFile(courrier); const extension = main?.split('.').pop()?.toLowerCase(); if (extension && ['pdf','jpg','jpeg','png'].includes(extension)) navigate(courrierPreviewPath(courrier.id)); else { setSelectedCourrierForResume(courrier); setShowResumeModal(true); } }} />;
 
   const renderCourrierRow = (courrier: Courrier, index: number, level: number = 0): React.ReactNode => (
     <React.Fragment key={courrier.id}>
@@ -8144,11 +8145,11 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
         }}
         onClick={() => {
           // P8 — Accès direct : courrier avec PDF/image → visionneuse
-          // d'annotation (?vue=annotations) ; sinon → résumé (comportement d'avant)
+          // d'annotation (page de prévisualisation) ; sinon → résumé (comportement d'avant)
           const main = getMainFile(courrier);
           const ext = main ? (main.split('.').pop() || '').toLowerCase() : '';
           if (['pdf', 'jpg', 'jpeg', 'png'].includes(ext)) {
-            navigate(`/courriers/${courrier.id}?vue=annotations`);
+            navigate(courrierPreviewPath(courrier.id));
           } else {
             setSelectedCourrierForResume(courrier);
             setShowResumeModal(true);
@@ -10207,7 +10208,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                       const main = getMainFile(courrier);
                       const ext = main ? (main.split('.').pop() || '').toLowerCase() : '';
                       if (['pdf', 'jpg', 'jpeg', 'png'].includes(ext)) {
-                        navigate(`/courriers/${courrier.id}?vue=annotations`);
+                        navigate(courrierPreviewPath(courrier.id));
                       } else {
                         setSelectedCourrierForResume(courrier);
                         setShowResumeModal(true);
@@ -10802,7 +10803,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
               <button
                 className="w-full text-left px-3 py-2 text-sm hover:bg-indigo-50 flex items-center gap-2 text-indigo-700 font-medium"
                 onClick={() => {
-                  navigate(`/courriers/${contextMenu.courrier!.id}?vue=annotations`);
+                  navigate(courrierPreviewPath(contextMenu.courrier!.id));
                   setContextMenu(prev => ({ ...prev, open: false }));
                 }}
               >
