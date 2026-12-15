@@ -2088,7 +2088,9 @@ const DetailCourrier: React.FC<DetailCourrierProps> = ({ previewOnly = false }) 
             <h2 className="text-sm font-semibold">Prévisualisation et annotation</h2>
             <span className="text-xs text-slate-400 truncate">{annotatorFile.nom}</span>
             {previewOnly && !canAnnotateDocument && (
-              <span className="text-xs text-slate-300" title={annotationAccess.reason ?? undefined}>Lecture seule</span>
+              <p className="text-xs text-slate-300" role="status">
+                {hasRole(Role.DIRECTEUR_GENERAL) ? annotationAccess.reason || 'Lecture seule' : 'Lecture seule'}
+              </p>
             )}
             <div className="ml-auto flex items-center gap-2">
             {/* P10 — cible de l'étape workflow (DG uniquement) : chaque annotation
@@ -2154,7 +2156,7 @@ const DetailCourrier: React.FC<DetailCourrierProps> = ({ previewOnly = false }) 
               </div>
             ) : (
               <PdfAnnotator
-                key={`${id}:${annotatorFile.id}`}
+                key={`${id}:${annotatorFile.id}:${annotatorPage}`}
                 courrierId={id || ''}
                 fichierId={annotatorFile.id}
                 fileUrl={annotatorBlobUrl}
@@ -2163,7 +2165,8 @@ const DetailCourrier: React.FC<DetailCourrierProps> = ({ previewOnly = false }) 
                 annotations={annotations}
                 canAnnotate={canAnnotateDocument}
                 canManageAnnotation={(a) =>
-                  !!user && (a.auteur === user.id || user.role === Role.DIRECTEUR_GENERAL || user.role === Role.SUPER_ADMIN)
+                  canAnnotateDocument && !!user &&
+                  (a.auteur === user.id || user.role === Role.DIRECTEUR_GENERAL || user.role === Role.SUPER_ADMIN)
                 }
                 resolveAuthorName={(uid) => userService.getUserById(uid)?.nom || 'Utilisateur'}
                 onClose={closeDocumentAnnotator}
