@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { scannerService, Scanner, checkScannerBackendHealth, getScannerServerConfig, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanType, type ScanSource, type ScanOrientation, type ScanPageSize, type ScanImageScaleMode, type ScannerDetectionApproach } from '../../services/scannerService';
 import { userSettingsService } from '../../services/userSettingsService';
+import ScannerAgentDownload from '../../components/scanners/ScannerAgentDownload';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { 
   faPrint,
@@ -578,16 +579,19 @@ const GestionScanners: React.FC = () => {
         <div className="mt-4 p-4 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-3">
           <FontAwesomeIcon icon={faInfoCircle} className="text-amber-600 mt-0.5 flex-shrink-0" />
           <div>
-            <p className="font-medium text-amber-900">Serveur de scan non démarré</p>
+            <p className="font-medium text-amber-900">Agent de numérisation non démarré</p>
             <p className="text-sm text-amber-800 mt-1">
-              Le serveur de scan (port 3001) ne répond pas. Les scanners ne peuvent pas être détectés tant que le serveur n’est pas lancé sur cette machine.
+              L’agent de numérisation ne répond pas sur cet ordinateur : les scanners ne peuvent pas être détectés.
             </p>
-            <p className="text-xs text-amber-700 mt-2">
-              Démarrez le serveur avec : <code className="px-1.5 py-0.5 bg-amber-100 rounded">node server/server.js</code> (dans le dossier du projet), puis cliquez sur <strong>Rafraîchir</strong>.
+            <p className="text-sm text-amber-800 mt-1">
+              S’il n’est pas encore installé sur cet ordinateur, téléchargez-le et installez-le :
             </p>
+            <ScannerAgentDownload compact />
           </div>
         </div>
       )}
+
+      {backendReachable !== false && <ScannerAgentDownload />}
 
       {/* Configuration de l’URL du backend scanner */}
       <div className="mt-4 p-4 bg-blue-50 border border-blue-200 rounded-xl">
@@ -733,7 +737,7 @@ const GestionScanners: React.FC = () => {
         <ul className="text-xs text-emerald-800 space-y-1 list-disc list-inside mb-2">
           <li><strong>Windows :</strong> WIA — ajoutez le scanner Wi‑Fi dans Paramètres &gt; Périphériques &gt; Imprimantes et scanners ; le pilote Windows suffit souvent.</li>
           <li><strong>Linux :</strong> SANE (<code className="px-1 bg-emerald-100 rounded">sane-backends</code>) — open source ; scanners réseau : ajout par IP, backend <code className="px-1 bg-emerald-100 rounded">net</code>.</li>
-          <li><strong>macOS :</strong> SANE (via Homebrew) ou outils système ; scanners Wi‑Fi : ajout par adresse IP.</li>
+          <li><strong>macOS :</strong> scanners réseau AirScan détectés automatiquement et utilisables sans pilote (agent installé avec <code className="px-1 bg-sky-100 rounded">install-agent-mac.sh</code>) ; SANE (Homebrew) en complément pour l’USB.</li>
         </ul>
         <p className="text-[11px] text-emerald-700 mb-3">
           Connectez le scanner (USB ou Wi‑Fi sur le même réseau), assurez-vous qu’il est reconnu par Windows (Périphériques et imprimantes) ou par SANE sur Linux/macOS, puis <strong>Rafraîchir</strong> ou <strong>Ajouter un scanner</strong> (par IP pour un scanner Wi‑Fi sous Linux/macOS). Détails : <code className="px-1 bg-emerald-100 rounded">server/SCAN_SANS_PILOTE_FABRICANT.md</code>.
@@ -961,7 +965,10 @@ const GestionScanners: React.FC = () => {
               <div className="space-y-2 text-sm">
                 <div className="flex items-center justify-between">
                   <span className="text-gray-500">Type:</span>
-                  <span className="font-medium text-gray-700">{getTypeText(scanner.type)}</span>
+                  <span className="font-medium text-gray-700">{getTypeText(scanner.type)}
+                  {scanner.protocol === 'escl' && (
+                    <span className="ml-2 rounded bg-emerald-50 px-1.5 py-0.5 text-xs font-medium text-emerald-800" title="Détecté automatiquement sur le réseau ; numérisation directe sans pilote fabricant">Sans pilote (AirScan)</span>
+                  )}</span>
                 </div>
                 {scanner.ipAddress && (
                   <div className="flex items-center justify-between">
@@ -1179,7 +1186,7 @@ const GestionScanners: React.FC = () => {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <span className="text-sm text-gray-500">Type</span>
-                    <p className="font-medium text-gray-800">{getTypeText(selectedScanner.type)}</p>
+                    <p className="font-medium text-gray-800">{getTypeText(selectedScanner.type)}{selectedScanner.protocol === 'escl' ? ' — sans pilote (AirScan)' : ''}</p>
                   </div>
                   <div>
                     <span className="text-sm text-gray-500">Statut</span>

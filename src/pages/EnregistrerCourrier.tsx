@@ -16,7 +16,8 @@ import { laravelApiService } from '../services/laravelApiService';
 import { directionService } from '../services/directionService';
 import { entiteOrganisationnelleService } from '../services/entiteOrganisationnelleService';
 import { entiteTypeService } from '../services/entiteTypeService';
-import { scannerService, checkScannerBackendHealth, Scanner, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanPageSize } from '../services/scannerService';
+import { scannerService, checkScannerBackendHealth, Scanner, type ScanSettings, type ScanPageSize } from '../services/scannerService';
+import { useScanSettings } from '../hooks/useScanSettings';
 import { userSettingsService } from '../services/userSettingsService';
 import jsPDF from 'jspdf';
 import { testCourrierService } from '../services/testCourrierService';
@@ -199,7 +200,8 @@ const EnregistrerCourrier: React.FC = () => {
   const [selectedFolderId, setSelectedFolderId] = useState<string>('');
   const [scanners, setScanners] = useState<Scanner[]>([]);
   const [selectedScanner, setSelectedScanner] = useState<string>('');
-  const [scanSettings, setScanSettings] = useState<ScanSettings>(DEFAULT_SCAN_SETTINGS);
+  // Réglages partagés avec Paramètres › Gestion des scanners (chargés et enregistrés).
+  const [scanSettings] = useScanSettings();
   const [documentPreview, setDocumentPreview] = useState<string | null>(null);
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [showScanPopout, setShowScanPopout] = useState(false);

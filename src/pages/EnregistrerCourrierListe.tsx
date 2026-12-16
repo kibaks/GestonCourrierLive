@@ -16,7 +16,8 @@ import { laravelApiService, getAuthToken } from '../services/laravelApiService';
 import { directionService } from '../services/directionService';
 import { entiteOrganisationnelleService } from '../services/entiteOrganisationnelleService';
 import { entiteTypeService } from '../services/entiteTypeService';
-import { scannerService, checkScannerBackendHealth, Scanner, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanPageSize } from '../services/scannerService';
+import { scannerService, checkScannerBackendHealth, Scanner, type ScanSettings, type ScanFormat, type ScanPageSize } from '../services/scannerService';
+import { useScanSettings } from '../hooks/useScanSettings';
 import { TypeCourrier, Priorite, SensCourrier, CategorieCourrier, Role, EntiteOrganisationnelle, StatutCourrier, Courrier } from '../types';
 import { MaterialDateTimeField } from '../components/MaterialDateTimeField';
 import MaterialInput from '../components/MaterialInput';
@@ -153,7 +154,8 @@ const EnregistrerCourrierListe: React.FC = () => {
   // États pour le scanner
   const [scanners, setScanners] = useState<Scanner[]>([]);
   const [selectedScanner, setSelectedScanner] = useState<string>('');
-  const [scanSettings, setScanSettings] = useState<ScanSettings>(DEFAULT_SCAN_SETTINGS);
+  // Réglages partagés avec Paramètres › Gestion des scanners (chargés et enregistrés).
+  const [scanSettings, updateScanSettings] = useScanSettings();
   const [scanning, setScanning] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
   const [scanModalPreviewUrl, setScanModalPreviewUrl] = useState<string | null>(null);
@@ -429,7 +431,7 @@ const EnregistrerCourrierListe: React.FC = () => {
 
   // Fonctions pour le scanner
   const handleScanSettingsChange = async (next: Partial<ScanSettings>) => {
-    setScanSettings(prev => ({ ...prev, ...next }));
+    await updateScanSettings(next);
   };
 
   const closeScanModal = useCallback(() => {
