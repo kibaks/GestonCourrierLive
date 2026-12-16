@@ -1,5 +1,4 @@
 // Service pour la détection et la gestion des scanners réseau
-import { macScannerService } from './macScannerService';
 
 /** Format de sortie du scan */
 export type ScanFormat = 'PDF' | 'JPEG' | 'PNG' | 'TIFF';
@@ -61,6 +60,10 @@ export interface Scanner {
   model: string;
   type: 'network' | 'usb' | 'local' | 'twain' | 'vendor-driver' | 'sane';
   ipAddress?: string;
+  /** 'escl' pour les scanneurs réseau AirScan/eSCL pilotés sans pilote fabricant */
+  protocol?: 'escl';
+  /** URL du service eSCL, ex. http://192.168.1.20/eSCL */
+  esclUrl?: string;
   status: 'online' | 'offline' | 'busy';
   // Champs additionnels pour compatibilité TWAIN/WIA et pilotes constructeur
   twainDeviceId?: string;
@@ -256,7 +259,7 @@ class ScannerService {
         }
       }
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000); // Timeout porté à 15s (détection WIA/TWAIN)
+      const timeoutId = setTimeout(() => controller.abort(), 25000); // 25s : détection WIA/TWAIN, SANE et eSCL (Bonjour + capacités)
       const url = new URL(`${getScannerApiBaseUrl()}/api/scanners/detect`);
       if (prefer === true) {
         url.searchParams.set('prefer_system_driver', '1');
@@ -280,30 +283,8 @@ class ScannerService {
 
       const detectedScanners: Scanner[] = await response.json();
 
-      // Sur macOS, compléter avec la détection ICA/SANE locale
-      if (navigator.platform.includes('Mac') || navigator.userAgent.includes('Mac')) {
-        try {
-          const macScanners = await macScannerService.listScanners();
-          const adaptedScanners: Scanner[] = macScanners.map(s => ({
-            id: s.id,
-            name: s.name,
-            type: s.type === 'ica' ? 'local' : (s.type === 'sane' ? 'vendor-driver' : 'network'),
-            manufacturer: s.manufacturer || 'Unknown',
-            model: s.model || 'Unknown',
-            ipAddress: undefined,
-            status: s.status,
-            capabilities: {
-              color: s.capabilities.color,
-              duplex: s.capabilities.duplex,
-              resolution: s.capabilities.resolutions,
-              formats: s.capabilities.formats as any
-            }
-          }));
-          detectedScanners.push(...adaptedScanners);
-        } catch (macError) {
-          console.warn('Détection Mac échouée:', macError);
-        }
-      }
+      // Le serveur de scan détecte déjà tout sur macOS (eSCL/AirScan, SANE, USB) :
+      // ne pas relancer une 2e détection, qui créait des doublons sans adresse IP.
 
       // Fusionner avec les scanners déjà sauvegardés (évite la disparition après navigation)
       const saved = this.getSavedScanners();
