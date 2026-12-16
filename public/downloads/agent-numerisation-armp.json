@@ -1,8 +1,8 @@
 {
   "Installer (Windows).cmd": "3dfdab3f88be2c609c4f51f6e0ab77110d1b7aae5991f55512f75df7916ccabb",
   "Installer (Mac).command": "fef5863604730bc1bbdc14b711a8c64b526490c15bba98c6622fe391be44207a",
-  "AGENT-NUMERISATION.md": "5194185592ac766d96e1bbaf093d9e7fb883161d58bce46a7e0c5b5a30ea866b",
-  "install-agent-windows.ps1": "f7f0f127c8959eb879e70e73e689623bcf7fdde87818d88e654ca9a7010372eb",
+  "AGENT-NUMERISATION.md": "974db5e6fd52d0cb4695c2eb97a0bd788ed2898322e7bbc87de6a01b4d548bf7",
+  "install-agent-windows.ps1": "1c3ae0763c28acf8e7a520e233c30f7f9f7a7b6982a4543e95d8ee079d3f0e22",
   "install-agent-mac.sh": "aacc9c7391e9bed890c0e70b2a5671f633dbfcbee39c64f7e0b2cd91ed445f61",
   "package.json": "c86705690166c068936b8c1639baafbe84bbeaebf5213d3fb0d150f36bf225d6",
   "package-lock.json": "7503234ea06305cbf1188781d0b243f0b0d77071fd82727cced7f4b83c0dca3d",

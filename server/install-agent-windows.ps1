@@ -1,4 +1,4 @@
-<#
+﻿<#
   Agent de numérisation ARMP — installation sur un poste Windows 10/11.
   - Copie l'agent dans %LOCALAPPDATA%\ARMP\AgentNumerisation
   - Installe ses dépendances
@@ -37,10 +37,18 @@ $node = Get-Command node -ErrorAction SilentlyContinue
 $major = 0
 if ($node) { $major = [int]((& node -p 'process.versions.node.split(".")[0]').Trim()) }
 if ($major -lt 20) {
+  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    Write-Host 'Node.js 20+ est requis : installez-le depuis https://nodejs.org (version LTS), puis relancez cet installateur.' -ForegroundColor Red
+    exit 1
+  }
   Write-Host 'Node.js 20+ est requis. Installation via winget…' -ForegroundColor Yellow
   winget install --id OpenJS.NodeJS.LTS --exact --silent --accept-source-agreements --accept-package-agreements
   $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-  $node = Get-Command node -ErrorAction Stop
+  $node = Get-Command node -ErrorAction SilentlyContinue
+  if (-not $node) {
+    Write-Host "L'installation de Node.js a échoué : installez-le depuis https://nodejs.org (version LTS), puis relancez cet installateur." -ForegroundColor Red
+    exit 1
+  }
 }
 $NodeExe = $node.Source
 
@@ -53,10 +61,16 @@ Get-ChildItem -Path $Source -Force | Where-Object { $_.Name -notin @('node_modul
 
 # 3. Dépendances
 Push-Location $Target
-try { & npm ci --omit=dev --no-audit --no-fund | Out-Host } finally { Pop-Location }
+try { & npm ci --omit=dev --no-audit --no-fund | Out-Host; $npmCode = $LASTEXITCODE } finally { Pop-Location }
+if ($npmCode -ne 0) {
+  Write-Host "L'installation des dépendances a échoué (npm ci, code $npmCode). Vérifiez la connexion Internet, puis relancez cet installateur." -ForegroundColor Red
+  exit 1
+}
 
 # 4. Lancement à l'ouverture de session, fenêtre masquée, journal dans agent.log
-$command = "Set-Location -LiteralPath '$Target'; `$env:PORT='$Port'; & '$NodeExe' server.js *> agent.log"
+# Les apostrophes (ex. compte « N'Diaye ») sont doublées pour rester valides entre guillemets simples.
+function Quote-Single([string]$Text) { "'" + $Text.Replace("'", "''") + "'" }
+$command = "Set-Location -LiteralPath $(Quote-Single $Target); `$env:PORT='$Port'; & $(Quote-Single $NodeExe) server.js *> agent.log"
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command `"$command`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
