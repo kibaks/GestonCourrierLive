@@ -7,7 +7,7 @@ export const LIFECYCLE_STAGES: { code: StageCode; label: string; hint: string }[
   { code: 'ENREGISTRE', label: 'Enregistré', hint: 'Reçu et enregistré, en attente d’orientation' },
   { code: 'ASSIGNE', label: 'Orienté', hint: 'Orienté vers l’unité compétente' },
   { code: 'EN_TRAITEMENT', label: 'En traitement', hint: 'Instruction et exécution en cours' },
-  { code: 'TRAITE', label: 'Traité', hint: 'Suite donnée au courrier' },
+  { code: 'TRAITE', label: 'Terminé', hint: 'Suite donnée au courrier' },
   { code: 'ARCHIVE', label: 'Archivé', hint: 'Classé aux archives' },
 ];
 

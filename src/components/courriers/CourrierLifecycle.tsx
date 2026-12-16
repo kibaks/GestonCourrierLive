@@ -47,7 +47,7 @@ export default function CourrierLifecycle({ courrier, urgency, canConfigure, act
   const now = Date.now();
 
   let deadline: { text: string; tone: string } | null = null;
-  if (finished) deadline = { text: currentIndex === 4 ? 'Cycle terminé' : 'Traité', tone: 'is-done' };
+  if (finished) deadline = { text: currentIndex === 4 ? 'Cycle terminé' : 'Terminé', tone: 'is-done' };
   else if (plan?.late) deadline = { text: `En retard de ${elapsedLabel(plan.dueAt.getTime(), now)}`, tone: 'is-late' };
   else if (plan) {
     const overdue = plan.phases.find(phase => phase.state === 'current' && phase.deadline.getTime() < now);

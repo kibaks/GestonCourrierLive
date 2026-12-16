@@ -36,6 +36,7 @@ export default function ProcedureSettingsPanel(){
  const move=(index:number,delta:number)=>{if(!current)return;const next=[...current.phases];[next[index],next[index+delta]]=[next[index+delta],next[index]];update({phases:next});};
  const descendants=new Set(current?.targetEntityId?[current.targetEntityId]:[]);let changed=true;while(changed){changed=false;for(const entity of state?.entities||[])if(entity.parent_id&&descendants.has(entity.parent_id)&&!descendants.has(entity.id)){descendants.add(entity.id);changed=true;}}
  return <section className="procedure-settings"><header><div><span className="procedure-eyebrow">ADMINISTRATION · AUTOMATISATION</span><h2>Procédures de traitement</h2><p>Définissez une fois le parcours. Les courriers récupèrent automatiquement leurs responsables et leurs tâches.</p></div><button type="button" className="workspace-button" disabled={busy||!state} onClick={create}>＋ Nouvelle procédure</button></header>
+ <WorkingHours/>
  <div className="procedure-guide"><div><b>1</b><span><strong>Définir les conditions</strong><small>Type, sens et direction du courrier</small></span></div><div><b>2</b><span><strong>Organiser le parcours</strong><small>Phases, responsables et délais en heures</small></span></div><div><b>3</b><span><strong>Prévisualiser et activer</strong><small>Application aux prochains enregistrements</small></span></div></div>
  {error&&<p role="alert" className="workflow-circuit-error">{error}</p>}{notice&&<p role="status" className="workflow-circuit-notice">{notice}</p>}
  {state&&!state.procedures.some(isCatchAll)&&<div className="procedure-default-banner" role="note"><div><strong>Aucune procédure par défaut</strong><span>Les courriers qu’aucune procédure ne couvre n’ont ni parcours ni échéance. La procédure par défaut ARMP s’applique à tous les types, sens et directions, après les procédures plus précises.</span></div><button type="button" className="workspace-button" disabled={busy} onClick={createDefault}>Créer la procédure par défaut</button></div>}
@@ -54,4 +55,34 @@ export default function ProcedureSettingsPanel(){
  </fieldset>:<div className="procedure-empty"><h3>Un parcours commun, des tâches automatiques</h3><p>Créez une procédure, choisissez son unité et vérifiez les responsables avant activation.</p></div>}</div>}
  <footer>La procédure active de plus petite priorité correspondant au courrier est retenue. Les circuits déjà créés conservent leur version, leurs responsables et leur historique. Sans correspondance, le courrier reste en attente d’orientation.</footer>
  </section>;
+}
+
+type Hours={start:string;end:string;pauseStart:string;pauseEnd:string;holidays:string[];closures:string[];defaultMinutes:number;validationMinutes:number;warnAt:number;escalateAt:number;lateHours:number};
+async function hoursRequest(method:string,body?:unknown){
+ const response=await fetch(getBaseUrl()+'/api/working-hours',{method,headers:{Authorization:'Bearer '+getAuthToken(),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+ const json=await response.json();if(!response.ok)throw Error(json.message||'Calendrier indisponible.');return json.data;
+}
+function WorkingHours(){
+ const [value,set]=useState<Hours|null>(null),[notice,report]=useState(''),[busy,wait]=useState(false);
+ const [from,date]=useState(()=>new Date(Date.now()+3600000).toISOString().slice(0,16)),[minutes,amount]=useState(480);
+ useEffect(()=>{hoursRequest('GET').then(v=>{set(v);amount(v.defaultMinutes)}).catch(e=>report(e.message))},[]);
+ if(!value)return <p role="status">{notice||'Chargement des horaires…'}</p>;
+ const edit=(key:keyof Hours,v:unknown)=>{set({...value,[key]:v});report('')};
+ const run=async(preview:boolean)=>{wait(true);report('');try{
+  const result=await hoursRequest(preview?'POST':'PUT',preview?{...value,from,minutes}:value);
+  if(preview)report('Échéance prévue le '+new Date(result.deadline).toLocaleString('fr-FR',{timeZone:'Africa/Kinshasa'}));
+  else{set(result);report('Calendrier enregistré. Les délais ouverts sont recalculés.')}
+ }catch(e){report((e as Error).message)}finally{wait(false)}};
+ return <details className="my-4 rounded-xl border border-slate-200 bg-white p-4">
+ <summary className="cursor-pointer font-semibold text-blue-900">Horaires et jours fériés · {value.start} – {value.end} · Kinshasa</summary>
+ <p className="my-3 text-sm text-slate-600">Du lundi au vendredi. Les week-ends, les fermetures et les pauses suspendent le décompte. Laissez les deux heures de pause vides pour une journée continue.</p>
+ <div className="procedure-fields">{([['start','Ouverture'],['end','Fermeture'],['pauseStart','Début de pause'],['pauseEnd','Fin de pause']] as const).map(([key,label])=><label key={key}>{label}<input type="time" value={value[key]} onChange={e=>edit(key,e.target.value)}/></label>)}</div>
+ {(['holidays','closures'] as const).map(key=><fieldset key={key} className="my-4"><legend className="text-sm font-semibold">{key==='holidays'?'Jours fériés annuels · jour/mois':'Fermetures exceptionnelles'}</legend>
+ <div className="flex flex-wrap items-center gap-2 mt-2">{value[key].map(day=><button type="button" className="rounded bg-blue-50 px-2 py-1 text-sm text-blue-900" key={day} aria-label={'Retirer '+day} onClick={()=>edit(key,value[key].filter(v=>v!==day))}>{day.split('-').reverse().join('/')} ×</button>)}
+ <label className="text-sm">Ajouter une date <input type="date" className="rounded border p-1" onChange={e=>{const d=e.target.value;if(!d)return;edit(key,Array.from(new Set([...value[key],key==='holidays'?d.slice(5):d])).sort());e.target.value=''}}/></label></div></fieldset>)}
+ <div className="procedure-fields">{([['defaultMinutes','Tâche par défaut (min)'],['validationMinutes','Validation (min)'],['warnAt','Premier rappel (%)'],['escalateAt','Alerte au responsable (%)'],['lateHours','Escalade après retard (h ouvrables)']] as const).map(([key,label])=><label key={key}>{label}<input type="number" min="1" value={value[key]||''} onChange={e=>edit(key,Number(e.target.value))}/></label>)}</div>
+ <h3 className="my-3 font-semibold">Simuler un délai</h3>
+ <div className="procedure-fields"><label>Départ à Kinshasa<input type="datetime-local" value={from} onChange={e=>{date(e.target.value);report('')}}/></label><label>Durée en minutes<input type="number" min="1" value={minutes||''} onChange={e=>{amount(Number(e.target.value));report('')}}/></label></div>
+ <div className="procedure-actions"><button type="button" className="workspace-button secondary" disabled={busy} onClick={()=>run(true)}>Calculer l’échéance</button><button type="button" className="workspace-button" disabled={busy} onClick={()=>run(false)}>Enregistrer le calendrier</button></div>
+ {notice&&<p role="status" className="mt-2 text-sm font-semibold">{notice}</p>}</details>
 }

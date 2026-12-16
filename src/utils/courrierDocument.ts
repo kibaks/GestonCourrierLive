@@ -9,3 +9,18 @@ export function selectCourrierDocument<T extends DocumentEntry>(entries:readonly
   && (/^(pdf|jpe?g|png)$/i.test(item.extension||'')||/\.(pdf|jpe?g|png)(?:[?#].*)?$/i.test(item.nom)||/\.(pdf|jpe?g|png)(?:[?#].*)?$/i.test(item.chemin||'')));
  return candidates.find(item=>!/^(annoté_|traité_|final_)/i.test(item.nom))||candidates[0];
 }
+
+// En consultation seulement, une fiche générée peut remplacer un original absent.
+export function consultationDocument<T extends DocumentEntry>(entries:readonly T[]):T|undefined {
+  return selectCourrierDocument(entries) ?? entries.find(item => item.type==='fichier' &&
+    !item.estAccuseReception && /^Fiche du courrier /i.test(item.nom) &&
+    (/\.pdf$/i.test(item.nom) || item.extension?.toLowerCase()==='pdf'));
+}
+
+export function courrierPreviewPath(courrierId: string, fileId?: string, page?: number): string {
+  const path = `/courriers/${encodeURIComponent(courrierId)}/previsualisation`;
+  const params = new URLSearchParams();
+  if (fileId) params.set('fichier', fileId);
+  if (page && Number.isSafeInteger(page) && page > 1) params.set('page', String(page));
+  return params.size ? `${path}?${params}` : path;
+}

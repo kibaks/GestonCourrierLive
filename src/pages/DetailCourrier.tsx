@@ -1,6 +1,8 @@
-import {selectCourrierDocument} from '../utils/courrierDocument';
-import {courrierStatusLabel} from '../utils/courrierStatus';
-import CourrierWorkflowPanel from '../components/courriers/CourrierWorkflowPanel';
+import {DurationPicker, type AnnotationClock} from '../components/AnnotationTimer';
+import {annotationsForContext} from '../utils/annotationScope';
+import {consultationDocument, selectCourrierDocument} from '../utils/courrierDocument';
+import {courrierStatusGroup, courrierStatusLabel} from '../utils/courrierStatus';
+import CourrierWorkflowPanel, { getCourrierAnnotationAccess, type AnnotationTargets } from '../components/courriers/CourrierWorkflowPanel';
 import CourrierLifecycle from '../components/courriers/CourrierLifecycle';
 import { unitName } from '../utils/courrierLifecycle';
 import { UrgencyMeter } from '../components/courriers/CourrierQuickView';
@@ -9,7 +11,7 @@ import { markCourrierRead } from '../services/courrierReadService';
 import { courrierReferences, courrierSearchReferences } from '../utils/courrierReferences';
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, Link, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { courrierService } from '../services/courrierService';
 import { userService } from '../services/userService';
@@ -189,9 +191,12 @@ function getAgentEntiteLabel(u: Utilisateur): string | null {
 // aller/retour) avant que la détection des fichiers ne « rattrape » l'état.
 const accuseGenSessionCache = new Set<string>();
 
-const DetailCourrier: React.FC = () => {
+type DetailCourrierProps = { previewOnly?: boolean };
+
+const DetailCourrier: React.FC<DetailCourrierProps> = ({ previewOnly = false }) => {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
+  const { key: navigationKey } = useLocation();
   const navigate = useNavigate();
   const { user, hasRole, authReady, locked } = useAuth();
   
@@ -206,12 +211,18 @@ const DetailCourrier: React.FC = () => {
   const [annotatorPage, setAnnotatorPage] = useState<number>(1);
   const [annotatorBlobUrl, setAnnotatorBlobUrl] = useState<string>('');
   const [annotatorLoading, setAnnotatorLoading] = useState<boolean>(false);
-  // ——— P10 : cible de l'étape workflow créée avec les annotations (DG) ———
-  // '' = cible par défaut (enregistreur du courrier) ; 'ent:<id>' = entité
-  // (direction / division / service / …) ; 'user:<id>' = utilisateur précis.
-  const [annTarget, setAnnTarget] = useState<string>('');
-  const [annTargetEntities, setAnnTargetEntities] = useState<Array<{ id: string; nom: string; type: string }>>([]);
-  const [annTargetUsers, setAnnTargetUsers] = useState<Array<{ id: string; nom: string; role: string; entiteId?: string }>>([]);
+  const [annotatorError, setAnnotatorError] = useState<string | null>(null);
+  const annotatorRequestRef = React.useRef(0);
+  const openedAnnotationNavigationRef = React.useRef<string | null>(null);
+  const [targets,setTargets] = useState<AnnotationTargets|null>(null);
+  const [unitPath,setUnitPath] = useState<string[]>([]);
+  const [agentId,setAgentId] = useState('');
+  const [taskMinutes,setTaskMinutes]=useState(480);
+  const [viewerStatus,setViewerStatus]=useState('');
+  const [annotationClock,setAnnotationClock]=useState<AnnotationClock>();
+  const [clockRevision,refreshClock]=React.useReducer((n:number)=>n+1,0);
+  const [tracking,showTracking]=useState(searchParams.get('suivi')==='1');
+  const [annTargetEntities, setAnnTargetEntities] = useState<Array<{ id: string; nom: string; type: string; responsableId?:string }>>([]);
   const [dossiersFichiers, setDossiersFichiers] = useState<CategorieFichier[]>([]);
   const [expandedDossiers, setExpandedDossiers] = useState<Set<string>>(new Set());
   const [showViewFileModal, setShowViewFileModal] = useState(false);
@@ -719,10 +730,39 @@ const DetailCourrier: React.FC = () => {
 
   // Charger le courrier au montage et quand l'ID change
   useEffect(() => {
-    if (id && user?.id && authReady && !locked) {
+    if (!id || !user?.id || !authReady || locked) return;
+    if (!previewOnly) {
       void loadCourrier();
+      return;
     }
-  }, [id, user?.id, authReady, locked]);
+
+    // Comme dans CourrierQuickView, les pièces sont servies indépendamment de la fiche.
+    let active = true;
+    setLoadingCourrier(true);
+    setAnnotatorError(null);
+    void categorieFichierService.getCategoriesFichiersByCourrier(id)
+      .then(items => {
+        if (!active) return;
+        if (!searchParams.get('fichier') && !consultationDocument(items)) {
+          navigate('/courriers/' + encodeURIComponent(id), {replace:true});
+          return;
+        }
+        setDossiersFichiers(items);
+        if (items.length) {
+          void courrierService.getAnnotationsByCourrier(id)
+            .then(notes => { if (active) setAnnotations(notes); })
+            .catch(() => { /* La lecture du document reste disponible. */ });
+        }
+      })
+      .catch(error => {
+        if (!active) return;
+        const message = error instanceof Error ? error.message : '';
+        setAnnotatorError(/^(Non authentifié|Accès non autorisé)/.test(message)
+          ? message : 'Impossible de charger les pièces jointes du courrier. Réessayez dans un instant.');
+      })
+      .finally(() => { if (active) setLoadingCourrier(false); });
+    return () => { active = false; };
+  }, [id, user?.id, authReady, locked, previewOnly]);
 
   // Fonction pour détecter les actions automatiques basées sur le statut
   const detectActionsFromStatus = (statut: string, courrier: Courrier): Array<{
@@ -1176,15 +1216,18 @@ const DetailCourrier: React.FC = () => {
 
   // Fonction pour annoter un fichier
   // ——— P1 : Annotations sur le document (PDF, style Word/PDF) ———
-  // Réservé au Directeur Général (+ SUPER_ADMIN technique)
+  // Le serveur décide selon le circuit et l’étape active.
   const canAnnotateDocument =
-    annotationAccess.allowed && hasRole(Role.DIRECTEUR_GENERAL);
+    !['EN_TRAITEMENT','TRAITE','ARCHIVE'].includes(viewerStatus) &&
+    annotationAccess.allowed && (previewOnly || courrierStatusGroup(courrier?.statut ?? '')==='ASSIGNE')
+    && !/^Fiche du courrier /i.test(annotatorFile?.nom ?? '');
 
-  // P10 — Chargement des cibles possibles (entités + utilisateurs) quand le DG
-  // ouvre la visionneuse. Entités : API Laravel (vrais IDs de la base) ;
-  // utilisateurs : cache admin rafraîchi depuis l'API.
+  // En lecture seule, une affectation directe ne nécessite pas l’annuaire du personnel.
+  const needsTargetUsers = canAnnotateDocument || annotations.some(
+    note => Boolean(note.workflowEtapeId || ('targetUserId' in note && note.targetUserId))
+  );
   useEffect(() => {
-    if (!annotatorFile || !canAnnotateDocument) return;
+    if (!annotatorFile) return;
     let alive = true;
     laravelApiService
       .getEntitesOrganisationnelles()
@@ -1193,108 +1236,146 @@ const DetailCourrier: React.FC = () => {
         setAnnTargetEntities(
           (Array.isArray(list) ? list : [])
             .filter((e: any) => e?.id && e?.nom && e?.type && e.type !== 'direction_generale')
-            .map((e: any) => ({ id: String(e.id), nom: String(e.nom), type: String(e.type) }))
+            .map((e: any) => ({ id: String(e.id), nom: String(e.nom), type: String(e.type), responsableId:e.responsableId }))
         );
       })
       .catch(() => {});
-    const loadUsers = () => {
-      if (!alive) return;
-      setAnnTargetUsers(
-        adminService
-          .getAllUsers()
-          .filter((u) => u.actif !== false && u.id !== user?.id && u.nom && u.entiteId && u.role !== Role.SUPER_ADMIN && u.role !== Role.DIRECTEUR_GENERAL)
-          .map((u) => ({ id: u.id, nom: u.nom, role: u.role, entiteId: u.entiteId }))
-      );
-    };
-    adminService.refreshUsersFromApi().then(loadUsers).catch(loadUsers);
+    if (needsTargetUsers && annotations.length) void adminService.refreshUsersFromApi().catch(() => {});
     return () => { alive = false; };
-  }, [annotatorFile, canAnnotateDocument, user?.id]);
+  }, [annotatorFile, needsTargetUsers, user?.id, annotations.length > 0]);
 
-  // P10 — groupes du sélecteur de cible (directions / divisions / services / bureaux)
-  const annTargetGroups = React.useMemo(
-    () =>
-      [
-        { key: 'direction', label: 'Direction', items: [] as { id: string; nom: string; type: string }[] },
-        { key: 'division', label: 'Division', items: [] as { id: string; nom: string; type: string }[] },
-        { key: 'service', label: 'Service / Sous-service', items: [] as { id: string; nom: string; type: string }[] },
-        { key: 'bureau', label: 'Bureau', items: [] as { id: string; nom: string; type: string }[] },
-      ].map((g) => ({
-        ...g,
-        items: annTargetEntities.filter((e) => (e.type === 'sous-service' ? 'service' : e.type) === g.key),
-      })),
-    [annTargetEntities]
-  );
-
-  // P10 — cible sélectionnée → payload (null = cible par défaut : enregistreur)
-  const buildAnnTarget = (): { type: 'ENTITE' | 'USER'; id: string; nom: string } | null => {
-    if (!annTarget) return null;
-    const [kind, id] = annTarget.split(':');
-    if (kind === 'user') {
-      const u = annTargetUsers.find((x) => x.id === id);
-      return u ? { type: 'USER', id, nom: u.nom } : null;
-    }
-    const e = annTargetEntities.find((x) => x.id === id);
-    return e ? { type: 'ENTITE', id, nom: e.nom } : null;
+  // Une annotation conserve sa propre affectation quand le sélecteur change.
+  const organisationForAnnotation = (note: Annotation & { targetEntityId?: string | null; targetUserId?: string | null }) => {
+    const assignee = note.targetUserId || (note.workflowEtapeId
+      ? workflows.find(step => step.id === note.workflowEtapeId)?.assigneA
+      : undefined);
+    const entityId = note.targetEntityId || (assignee && adminService.getUserById(assignee)?.entiteId);
+    return entityId ? annTargetEntities.find(entity => entity.id === entityId)?.nom : undefined;
   };
 
+  const chooseUnit = (path:string[]) => {
+    setUnitPath(path);
+    setAgentId('');
+  };
+
+  useEffect(() => () => {
+    annotatorRequestRef.current += 1;
+    openedAnnotationNavigationRef.current = null;
+  }, []);
+
+  useEffect(() => () => {
+    if (annotatorBlobUrl) URL.revokeObjectURL(annotatorBlobUrl);
+  }, [annotatorBlobUrl]);
+
   const openDocumentAnnotator = async (fichier: CategorieFichier, page = 1) => {
-    if (!fichier) return;
+    const request = ++annotatorRequestRef.current;
+    setAnnotatorError(null);
+    chooseUnit([]);
     setAnnotatorFile(fichier);
     setAnnotatorPage(page);
     setAnnotatorLoading(true);
     setAnnotatorBlobUrl('');
     try {
       const blob = await laravelApiService.fetchFichierBlob(fichier.id);
-      setAnnotatorBlobUrl(URL.createObjectURL(blob));
-    } catch (e) {
-      console.error('[DetailCourrier] Chargement PDF annotateur:', e);
+      if (request === annotatorRequestRef.current) setAnnotatorBlobUrl(URL.createObjectURL(blob));
+    } catch (error) {
+      if (request !== annotatorRequestRef.current) return;
+      console.error('[DetailCourrier] Chargement du document à annoter :', error);
       setAnnotatorFile(null);
-      showAlert('Impossible de charger le PDF pour annotation', 'error');
+      const message = 'Impossible de charger le document à annoter.';
+      if (previewOnly) setAnnotatorError(message);
+      else showAlert(message, 'error');
     } finally {
-      setAnnotatorLoading(false);
+      if (request === annotatorRequestRef.current) setAnnotatorLoading(false);
     }
   };
 
   const closeDocumentAnnotator = () => {
-    if (annotatorBlobUrl) URL.revokeObjectURL(annotatorBlobUrl);
+    annotatorRequestRef.current += 1;
+    setAnnotatorLoading(false);
     setAnnotatorBlobUrl('');
     setAnnotatorFile(null);
-    setAnnTarget(''); // P10 : la cible ne survit pas à la session de visionneuse
+    chooseUnit([]);
+    if (previewOnly) navigate('/courriers');
   };
 
-  // P8 — Accès direct : arrivée via ?vue=annotations (clic sur le courrier dans
-  // la liste) → ouverture automatique de la visionneuse sur le 1er fichier
-  // PDF/image. Non-DG : lecture seule (canAnnotate = false). Sans fichier :
-  // on reste sur le détail (aucun effet de bord).
-  const autoAnnotOpenedRef = React.useRef(false);
   useEffect(() => {
-    if (autoAnnotOpenedRef.current) return;
-    if (searchParams.get('vue') !== 'annotations') return;
-    const first = selectCourrierDocument(dossiersFichiers);
-    if (first) {
-      autoAnnotOpenedRef.current = true;
-      void openDocumentAnnotator(first, 1);
+    if ((!previewOnly && searchParams.get('vue') !== 'annotations') || !id) {
+      openedAnnotationNavigationRef.current = null;
+      return;
     }
-  }, [dossiersFichiers, searchParams]);
+    if (openedAnnotationNavigationRef.current === navigationKey) return;
 
-  // Accès direct depuis l'aperçu : ?vue=orienter → formulaire d'orientation affiché et sélectionné.
+    const requestedFileId = searchParams.get('fichier');
+    const entries = requestedFileId
+      ? dossiersFichiers.filter(item => item.type !== 'fichier' || item.id === requestedFileId)
+      : dossiersFichiers;
+    const file = previewOnly ? consultationDocument(entries) : selectCourrierDocument(entries);
+    if (!file) return;
+
+    openedAnnotationNavigationRef.current = navigationKey;
+    const page = Number(searchParams.get('page'));
+    void openDocumentAnnotator(file, Number.isSafeInteger(page) && page > 0 ? page : 1);
+  }, [dossiersFichiers, id, navigationKey, previewOnly, searchParams]);
+
   useEffect(() => {
-    if (searchParams.get('vue') !== 'orienter') return;
-    let tries = 0;
-    const timer = window.setInterval(() => {
-      const form = document.getElementById('courrier-orientation');
-      if (form) {
-        window.clearInterval(timer);
-        form.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        form.querySelector<HTMLSelectElement>('#orientation-target')?.focus({ preventScroll: true });
-      } else if (++tries > 40) window.clearInterval(timer);
-    }, 250);
-    return () => window.clearInterval(timer);
-  }, [searchParams, id]);
+    if ((!previewOnly && !annotatorFile) || !id || !authReady || locked || !user?.id) return;
+    setTargets(null);
+    chooseUnit([]);
+    setAnnotationClock(undefined);
+    setViewerStatus('');
+  }, [previewOnly, previewOnly ? null : annotatorFile?.id, id, authReady, locked, user?.id, user?.role]);
+
+  const initializedClock = React.useRef('');
+  useEffect(() => {
+    if (!annotatorFile || !id || !authReady || locked || !user?.id) {
+      initializedClock.current='';
+      return;
+    }
+    const context=[user.id,id,annotatorFile.id].join('/');
+    const controller=new AbortController();
+    let pending=false;
+    const sync=async()=>{
+      if(pending || controller.signal.aborted)return;
+      pending=true;
+      try {
+        const access=await getCourrierAnnotationAccess(id,controller.signal);
+        if(controller.signal.aborted)return;
+        if(access.working && initializedClock.current!==context){
+          setTaskMinutes(access.working.defaultMinutes);
+          initializedClock.current=context;
+        }
+        setAnnotationClock(access.working ? {received:Date.now(),working:access.working,steps:access.steps??[]} : undefined);
+        setViewerStatus(access.statut);
+        setTargets(access.targets??null);
+        setAnnotationAccess({allowed:access.canAnnotate,reason:access.annotationBlockReason});
+      } catch {
+        if(!controller.signal.aborted && initializedClock.current!==context)
+          setAnnotationAccess({allowed:false,reason:'Les droits d’annotation n’ont pas pu être vérifiés.'});
+      } finally { pending=false; }
+    };
+    const refreshVisible=()=>{if(!document.hidden) void sync();};
+    void sync();
+    const interval=window.setInterval(refreshVisible,30000);
+    document.addEventListener('visibilitychange',refreshVisible);
+    return ()=>{
+      controller.abort();
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange',refreshVisible);
+    };
+  },[annotatorFile?.id,id,authReady,locked,user?.id,user?.role,clockRevision]);
 
   const handleAnnotatorCreated = (created: Annotation) => {
+    if (!id || created.courrierId !== id || created.fichierId !== annotatorFile?.id) return;
+    if (!annotations.some(note=>note.id===created.id) && canAnnotateDocument) {
+      setViewerStatus('EN_TRAITEMENT');
+      setAnnotationAccess({allowed:false,reason:'Courrier en traitement.'});
+      setTargets(null);
+      setCourrier(previous=>previous?{...previous,statut:StatutCourrier.EN_TRAITEMENT}:previous);
+    }
+    refreshClock();
     // Ajout optimiste + rechargement (la Timeline se reconstruit via l'effet sur `annotations`)
-    setAnnotations((prev) => [...prev, created]);
+    setAnnotations(prev => [...prev.filter(a=>a.id!==created.id),created]);
     if (id) {
       courrierService.getAnnotationsByCourrier(id).then((a) => setAnnotations(a)).catch(() => {});
     }
@@ -1889,7 +1970,7 @@ const DetailCourrier: React.FC = () => {
                 >
                   <FontAwesomeIcon icon={faDownload} className="text-xs" />
                 </button>
-                {canAnnotateDocument && ((item.extension === 'pdf' || (item.chemin || '').toLowerCase().endsWith('.pdf')) || (item.extension || '').toLowerCase().match(/^(jpe?g|png)$/) || (item.nom || '').toLowerCase().match(/\.(jpe?g|png)$/)) && !isAccuse && (
+                {canAnnotateDocument && !/^Fiche du courrier /i.test(item.nom) && ((item.extension === 'pdf' || (item.chemin || '').toLowerCase().endsWith('.pdf')) || (item.extension || '').toLowerCase().match(/^(jpe?g|png)$/) || (item.nom || '').toLowerCase().match(/\.(jpe?g|png)$/)) && !isAccuse && (
                   <button
                     onClick={() => openDocumentAnnotator(item, 1)}
                     className="p-1.5 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg"
@@ -2057,6 +2138,133 @@ const DetailCourrier: React.FC = () => {
       </div>
     </div>
   );
+
+  const {root, levels, current, agent, selectedTarget} = annotationSelection(
+    canAnnotateDocument ? targets : null, unitPath, agentId, Number(taskMinutes)
+  );
+  const selectClass = 'max-w-[230px] rounded-md border border-slate-500 bg-slate-800 px-2 py-1 text-xs text-white';
+  const canWrite = !!selectedTarget && Number.isSafeInteger(selectedTarget.minutes)
+    && selectedTarget.minutes >= 1 && selectedTarget.minutes <= 525600;
+  const documentNotes = id && annotatorFile
+    ? annotationsForContext(annotations, id, annotatorFile.id)
+    : [];
+  const annotationViewer = annotatorFile ? (
+        <div className={previewOnly ? "flex h-dvh flex-col bg-slate-900" : "fixed inset-0 z-[120] flex flex-col bg-slate-900"}>
+          <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 bg-slate-900 text-white shrink-0">
+            <FontAwesomeIcon icon={faCommentDots} className="text-indigo-400" />
+            <h2 className="text-sm font-semibold">{canAnnotateDocument ? 'Prévisualisation et annotation' : 'Consultation du courrier'}</h2>
+            <span className="text-xs text-slate-400 truncate">{annotatorFile.nom}</span>
+            {viewerStatus && <span role="status" className="rounded-full bg-slate-700 px-2 py-1 text-xs">{courrierStatusLabel(viewerStatus)}</span>}
+            {previewOnly && !canAnnotateDocument && viewerStatus!=='EN_TRAITEMENT' && (
+              <p className="text-xs text-slate-300" role="status">
+                {/^Fiche du courrier /i.test(annotatorFile.nom) ? 'Fiche du courrier · Lecture seule' : 'Lecture seule'}
+              </p>
+            )}
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+            {canAnnotateDocument && targets && (
+              <div className="flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Cible de l’annotation">
+                <FontAwesomeIcon icon={faCrosshairs} className="text-indigo-300" />
+                {root && <span className="rounded border border-slate-600 px-2 py-1 text-slate-200" title="Périmètre verrouillé">
+                  {unitLabels[root.type]} · {root.nom}
+                </span>}
+                {levels.map(({choices, value, label}, index) => (
+                  <select key={index} aria-label={label} className={selectClass} value={value}
+                    onChange={e => chooseUnit([...unitPath.slice(0,index), ...(e.target.value ? [e.target.value] : [])])}>
+                    <option value="">{label}</option>
+                    {choices.map(unit => <option key={unit.id} value={unit.id}>
+                      {unitLabels[unit.type]} · {unit.nom}{unit.headId ? '' : ' — sans responsable'}
+                    </option>)}
+                  </select>
+                ))}
+                {!!current?.agents.length && <select aria-label="Agent" value={agent?.id ?? ''} className={selectClass}
+                  onChange={e => setAgentId(e.target.value)}>
+                  <option value="">Agent</option>
+                  {current.agents.map(person => <option key={person.id} value={person.id}>{person.nom}</option>)}
+                </select>}
+                {selectedTarget && <strong role="status" className="text-emerald-200">
+                  Destinataire · {agent?.nom ?? current?.headName}
+                </strong>}
+              </div>
+            )}
+            {canAnnotateDocument && selectedTarget && <DurationPicker dark value={taskMinutes} onChange={setTaskMinutes}/>}
+            {canAnnotateDocument && !canWrite && <span role="status" className="text-xs text-amber-200">
+              {selectedTarget ? 'Indiquez un délai de 1 à 525 600 minutes.' : !targets || (!levels.length && !current?.agents.length)
+                ? 'Aucune cible disponible dans votre périmètre.'
+                : unitPath.length && !current?.headId ? 'Sans responsable actif. Choisissez une autre cible.'
+                : 'Choisissez une cible pour annoter.'}
+            </span>}
+            {previewOnly&&<button className="rounded bg-indigo-600 px-2 py-1 text-xs" onClick={()=>showTracking(!tracking)} aria-expanded={tracking}>{tracking?'Masquer le suivi':'Tâches et délais'}</button>}
+            {!previewOnly && <button
+              type="button"
+              onClick={closeDocumentAnnotator}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-700"
+              title="Voir le détail du courrier"
+            >
+              <FontAwesomeIcon icon={faFileAlt} className="text-xs" />
+              Voir le détail
+            </button>}
+            <button
+              type="button"
+              onClick={closeDocumentAnnotator}
+              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-700"
+              title="Fermer (Échap)"
+            >
+              <FontAwesomeIcon icon={faTimes} />
+            </button>
+            </div>
+          </div>
+          {previewOnly&&tracking&&id&&<div className="max-h-[55vh] overflow-auto bg-white p-3"><CourrierWorkflowPanel key={annotations.length} courrierId={id}/></div>}
+          <div className="flex-1 min-h-0">
+            {annotatorLoading || !annotatorBlobUrl ? (
+              <div className="flex items-center justify-center h-full text-slate-300">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-400"></div>
+                <span className="ml-3">Chargement du document…</span>
+              </div>
+            ) : (
+              <PdfAnnotator
+                key={`${id}:${annotatorFile.id}:${annotatorPage}`}
+                courrierId={id || ''}
+                fichierId={annotatorFile.id}
+                fileUrl={annotatorBlobUrl}
+                fileName={annotatorFile.nom}
+                initialPage={annotatorPage}
+                annotations={documentNotes}
+                clock={annotationClock}
+                resolutionOnly={viewerStatus==='EN_TRAITEMENT'}
+                canAnnotate={canWrite}
+                canManageAnnotation={(a) =>
+                  (canAnnotateDocument || viewerStatus==='EN_TRAITEMENT') && !!user &&
+                  (a.auteur === user.id || user.role === Role.DIRECTEUR_GENERAL || user.role === Role.SUPER_ADMIN)
+                }
+                resolveOrganisation={organisationForAnnotation}
+                resolveAuthorName={(uid) => userService.getUserById(uid)?.nom || 'Utilisateur'}
+                onClose={closeDocumentAnnotator}
+                onAnnotationCreated={handleAnnotatorCreated}
+                workflowTarget={canWrite ? selectedTarget : null}
+              />
+            )}
+          </div>
+        </div>
+  ) : null;
+
+  if (previewOnly) {
+    return (
+      <main aria-label="Prévisualisation du courrier">
+        {!annotationViewer&&tracking&&id&&<CourrierWorkflowPanel courrierId={id}/>}
+        {annotationViewer || (
+          <section className="mx-auto max-w-2xl space-y-5 p-8">
+            <Link to="/courriers" className="font-semibold text-blue-700">Retour à la liste des courriers</Link>
+            <h1 className="text-2xl font-bold">Prévisualisation du courrier</h1>
+            {annotatorError ? <p role="alert">{annotatorError}</p> : loadingCourrier ? (
+              <p role="status">Chargement du document…</p>
+            ) : (
+              <Link className="block font-semibold text-blue-700" to={'/courriers/' + id}>Consulter la fiche et les pièces du courrier</Link>
+            )}
+          </section>
+        )}
+      </main>
+    );
+  }
 
   if (loadingCourrier) {
     return <DetailCourrierSkeleton />;
@@ -2877,110 +3085,45 @@ const DetailCourrier: React.FC = () => {
         />
       )}
 
-      {/* P1 — Annotateur de document (PDF, style Word/PDF)
-          P7 : createPortal(document.body) — la modale était piégée dans un
-          contexte de pile intermédiaire (transform) : la sidebar fixed (z-50)
-          peignait par-dessus le côté gauche de la visionneuse (document rogné,
-          texte non sélectionnable sous la sidebar). */}
-      {annotatorFile && createPortal(
-        <div className="fixed inset-0 z-[120] bg-slate-900 flex flex-col">
-          <div className="flex items-center gap-3 px-4 py-2.5 bg-slate-900 text-white shrink-0">
-            <FontAwesomeIcon icon={faCommentDots} className="text-indigo-400" />
-            <h2 className="text-sm font-semibold">Annotations du document</h2>
-            <span className="text-xs text-slate-400 truncate">{annotatorFile.nom}</span>
-            <div className="ml-auto flex items-center gap-2">
-            {/* P10 — cible de l'étape workflow (DG uniquement) : chaque annotation
-                posée dans cette session crée/réutilise une étape assignée à cette cible */}
-            {canAnnotateDocument && (
-              <label className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 border border-slate-600 px-2 py-1">
-                <FontAwesomeIcon icon={faCrosshairs} className="text-indigo-300 text-xs" />
-                <span className="text-[11px] font-semibold text-slate-300 whitespace-nowrap">Étape&nbsp;→</span>
-                <select
-                  value={annTarget}
-                  onChange={(e) => setAnnTarget(e.target.value)}
-                  className="bg-slate-800 text-slate-100 text-xs rounded-md border border-slate-600 px-1.5 py-0.5 max-w-[220px] focus:outline-none focus:ring-1 focus:ring-indigo-400"
-                  title="Cible de l'étape workflow créée avec l'annotation (direction, division, service, bureau ou utilisateur)"
-                >
-                  <option value="">Annotation sans nouvelle affectation</option>
-                  {annTargetGroups.map(
-                    (g) =>
-                      g.items.length > 0 && (
-                        <optgroup key={g.key} label={g.label}>
-                          {g.items.map((e) => (
-                            <option key={'ent:' + e.id} value={'ent:' + e.id}>
-                              {e.nom}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )
-                  )}
-                  {annTargetEntities.map((entity) => {
-                    const users = annTargetUsers.filter((person) => person.entiteId === entity.id);
-                    return users.length > 0 ? (
-                      <optgroup key={'users:' + entity.id} label={'Utilisateurs — ' + entity.nom}>
-                        {users.map((person) => <option key={'user:' + person.id} value={'user:' + person.id}>{person.nom} ({person.role})</option>)}
-                      </optgroup>
-                    ) : null;
-                  })}
-                </select>
-              </label>
-            )}
-            <button
-              type="button"
-              onClick={closeDocumentAnnotator}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-700"
-              title="Voir le détail du courrier"
-            >
-              <FontAwesomeIcon icon={faFileAlt} className="text-xs" />
-              Voir le détail
-            </button>
-            <button
-              type="button"
-              onClick={closeDocumentAnnotator}
-              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-700"
-              title="Fermer (Échap)"
-            >
-              <FontAwesomeIcon icon={faTimes} />
-            </button>
-            </div>
-          </div>
-          <div className="flex-1 min-h-0">
-            {annotatorLoading || !annotatorBlobUrl ? (
-              <div className="flex items-center justify-center h-full text-slate-300">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-400"></div>
-                <span className="ml-3">Chargement du PDF…</span>
-              </div>
-            ) : (
-              <PdfAnnotator
-                key={`${id}:${annotatorFile.id}`}
-                courrierId={id || ''}
-                fichierId={annotatorFile.id}
-                fileUrl={annotatorBlobUrl}
-                fileName={annotatorFile.nom}
-                initialPage={annotatorPage}
-                annotations={annotations}
-                canAnnotate={canAnnotateDocument}
-                canManageAnnotation={(a) =>
-                  !!user && (a.auteur === user.id || user.role === Role.DIRECTEUR_GENERAL || user.role === Role.SUPER_ADMIN)
-                }
-                resolveAuthorName={(uid) => userService.getUserById(uid)?.nom || 'Utilisateur'}
-                onClose={closeDocumentAnnotator}
-                onAnnotationCreated={handleAnnotatorCreated}
-                workflowTarget={canAnnotateDocument ? buildAnnTarget() : null}
-              />
-            )}
-          </div>
-        </div>,
-        document.body
-      )}
+      {annotationViewer && createPortal(annotationViewer, document.body)}
     </div>
   );
 };
 
+const unitLabels:Record<string,string> = {direction:'Direction', division:'Division', bureau:'Bureau', service:'Service'};
+
+function annotationSelection(targets:AnnotationTargets|null, path:string[], agentId:string, minutes:number) {
+  const units = targets?.units ?? [];
+  const root = units.find(unit => unit.id === targets?.rootId);
+  const general = targets?.rootId === null;
+  let current = root ?? (general ? units.find(u => u.type === 'direction_generale') : undefined);
+  const levels:Array<{choices:typeof units; value:string; label:string}> = [];
+  const order = Object.keys(unitLabels);
+  for (let depth=0; depth<3; depth++) {
+    const first = general && depth===0;
+    const choices = units.filter(u => first
+      ? u.type === 'direction' || (u.type === 'division' && !units.some(p=>p.id===u.parentId && p.type==='direction'))
+      : current && u.parentId===current.id && u.id!==current.id
+    ).sort((a,b)=>order.indexOf(a.type)-order.indexOf(b.type));
+    if (!choices.length) break;
+    const next = choices.find(u=>u.id===path[depth]);
+    const label = [...new Set(choices.map(u=>unitLabels[u.type]))].join(' / ');
+    levels.push({choices, value:next?.id ?? '', label});
+    if (!next) break;
+    current = next;
+  }
+  const agent = current?.agents.find(a=>a.id===agentId);
+  const selectedTarget = agent ? {type:'USER' as const,id:agent.id,nom:agent.nom,minutes}
+    : !agentId && current?.headId && current!==root && current.type!=='direction_generale'
+      ? {type:'ENTITE' as const,id:current.id,nom:current.nom,headId:current.headId,minutes} : null;
+  return {root,levels,current,agent,selectedTarget};
+}
+
 // Route changes must unmount pending loads, document state and annotation drafts.
-const ScopedDetailCourrier: React.FC = () => {
+const ScopedDetailCourrier: React.FC<DetailCourrierProps> = (props) => {
   const { id } = useParams<{ id: string }>();
-  return <DetailCourrier key={id} />;
+  const { search } = useLocation();
+  return <DetailCourrier key={props.previewOnly ? id + search : id} {...props} />;
 };
 export default ScopedDetailCourrier;
 

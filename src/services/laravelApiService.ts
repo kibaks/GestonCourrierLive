@@ -93,12 +93,7 @@ const buildHeaders = (): HeadersInit => {
   return headers;
 };
 
-// ————— (M5) Rafraîchissement silencieux du token expiré —————
-// Le JWT expire au bout de 60 min. Avant ce fix, toute requête avec un token
-// expiré renvoyait 401 et forçait la reconnexion de l'utilisateur. L'API
-// (fix backend 24/08/2026) accepte le refresh d'un token expiré depuis moins
-// de 24 heures : on appelle /api/auth/refresh avec l'ancien token et on stocke
-// le nouveau (clé laravel_token, relue automatiquement par buildHeaders()).
+// En recette, le renouvellement doit intervenir avant l’expiration du jeton.
 let refreshInFlight: Promise<string | null> | null = null;
 
 export const refreshAuthToken = async (): Promise<string | null> => {
@@ -136,6 +131,20 @@ export const refreshAuthToken = async (): Promise<string | null> => {
 
   return refreshInFlight;
 };
+
+// L’expiration lue localement sert uniquement à planifier le renouvellement.
+// L’API vérifie toujours la signature et les droits.
+export async function renewAnnotationSession(): Promise<void> {
+  const current = getAuthToken();
+  if (!current) return;
+  try {
+    const payload = current.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const remaining = JSON.parse(atob(payload)).exp * 1000 - Date.now();
+    if (remaining > 0 && remaining <= 5 * 60_000) await refreshAuthToken();
+  } catch {
+    // Un jeton illisible sera refusé par l’API.
+  }
+}
 
 /** Catégories : en recette, servies par le service compagnon (l'API du 9 déc. refuse leur création). */
 function folderEndpoint(base: string, path: string, method: string): string {
@@ -1372,14 +1381,17 @@ class LaravelApiService {
   /** P1 — Mettre à jour une annotation (auteur ou DG). */
   async updateAnnotation(id: string, body: { contenu?: string; statut?: 'OUVERT' | 'RESOLU'; decision?: 'FAVORABLE' | 'A_REVOIR' | 'INFO' | null; workflowEtapeId?: string | null }): Promise<Annotation> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée');
+    await renewAnnotationSession();
     const res = await apiFetch(`${this.baseUrl}/api/annotations/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: buildHeaders(),
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`API update annotation: ${res.status} - ${text}`);
+      if (res.status === 401) throw new Error('Session expirée. Reconnectez-vous puis réessayez.');
+      if (res.status === 403) throw new Error('Vous ne pouvez plus modifier cette annotation au statut actuel du courrier.');
+      if (res.status === 404) throw new Error('Cette annotation est introuvable. Actualisez le document.');
+      throw new Error('La modification de l’annotation n’a pas été enregistrée. Réessayez.');
     }
     const data = await res.json();
     return parseAnnotationFromApi(data?.data ?? data);
