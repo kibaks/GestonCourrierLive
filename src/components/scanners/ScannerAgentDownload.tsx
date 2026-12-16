@@ -24,10 +24,10 @@ const STEPS: Record<Exclude<Platform, 'other'>, { label: string; steps: React.Re
   mac: {
     label: 'Mac',
     steps: [
-      <>Ouvrez le fichier téléchargé : il se décompresse tout seul.</>,
-      <>Clic droit (ou Ctrl + clic) sur <strong>Installer (Mac).command</strong> › <em>Ouvrir</em> › <em>Ouvrir</em>. Le simple double-clic est refusé la première fois.</>,
+      <>Double-cliquez sur le fichier téléchargé pour le décompresser (dossier <strong>Téléchargements</strong>).</>,
+      <>Ouvrez le <strong>Terminal</strong> (Applications › Utilitaires), tapez <code className="px-1 bg-gray-100 rounded">bash</code> suivi d’un espace, glissez <strong>Installer (Mac).command</strong> dans la fenêtre, puis appuyez sur Entrée. Cette méthode fonctionne sur toutes les versions de macOS.</>,
+      <>Autre possibilité, double-cliquer sur <strong>Installer (Mac).command</strong>. Si macOS le bloque : sur macOS 15 ou plus récent, ouvrez <em>Réglages Système › Confidentialité et sécurité</em> et cliquez sur <em>Ouvrir quand même</em> ; sur les versions plus anciennes, faites clic droit › <em>Ouvrir</em> › <em>Ouvrir</em>.</>,
       <>Si macOS demande d’autoriser « node » sur le <strong>réseau local</strong>, acceptez.</>,
-      <>En cas de message <em>« permission denied »</em> : ouvrez le Terminal, tapez <code className="px-1 bg-gray-100 rounded">bash</code> suivi d’un espace, glissez <strong>Installer (Mac).command</strong> dans la fenêtre, puis appuyez sur Entrée.</>,
     ],
   },
 };
@@ -57,7 +57,7 @@ export default function ScannerAgentDownload({ compact = false }: { compact?: bo
           <FontAwesomeIcon icon={faDownload} aria-hidden="true" />
           Télécharger l’agent{platform !== 'other' ? ` (${STEPS[platform].label})` : ''}
         </a>
-        <span className="text-xs text-gray-500">Fichier .zip, 48 Ko · même paquet pour Windows et Mac</span>
+        <span className="text-xs text-gray-500">Fichier .zip léger · même paquet pour Windows et Mac</span>
       </div>
       {shown.map(key => (
         <div key={key} className="mt-3">

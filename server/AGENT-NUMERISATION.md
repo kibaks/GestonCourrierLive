@@ -27,10 +27,12 @@ l'agent), décompressez-le, puis :
 
 - **Windows** : double-cliquez sur `Installer (Windows).cmd`. Si Windows affiche « Windows a
   protégé votre ordinateur », cliquez sur « Informations complémentaires » puis « Exécuter quand même ».
-- **Mac** : clic droit (ou Ctrl + clic) sur `Installer (Mac).command` › Ouvrir › Ouvrir. Le
-  double-clic simple est refusé par macOS la première fois, car le fichier vient d'Internet.
-  En cas de message « permission denied » : ouvrez le Terminal, tapez `bash ` (avec l'espace),
-  glissez `Installer (Mac).command` dans la fenêtre, puis appuyez sur Entrée.
+- **Mac** : ouvrez le Terminal (Applications › Utilitaires), tapez `bash ` (avec l'espace),
+  glissez `Installer (Mac).command` dans la fenêtre, puis appuyez sur Entrée. Cette méthode
+  fonctionne sur toutes les versions de macOS. Si vous préférez double-cliquer sur le fichier et
+  que macOS le bloque (il vient d'Internet) : sur macOS 15 ou plus récent, Réglages Système ›
+  Confidentialité et sécurité › « Ouvrir quand même » ; sur les versions plus anciennes,
+  clic droit › Ouvrir › Ouvrir.
 
 Le reste de cette notice décrit l'installation en ligne de commande, qui fait la même chose.
 
