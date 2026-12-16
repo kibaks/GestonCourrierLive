@@ -9,6 +9,14 @@ import fs from 'fs';
 import path from 'path';
 import { PDFDocument } from 'pdf-lib';
 import { getDriverDownloadLinks, getDirectDriverLink } from './getDriverLinks.js';
+import {
+  discoverESCLScanners,
+  probeESCL,
+  probeESCLByIp,
+  scanESCL,
+  getESCLStatus,
+  toAppScanner,
+} from './escl.js';
 
 const execAsync = promisify(exec);
 
@@ -202,7 +210,7 @@ const scannerInterface = {
       const id = `sane-${saneDeviceName.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase().slice(0, 80)}-${Date.now()}`;
       let manufacturer = 'Unknown';
       let model = description;
-      const netMatch = saneDeviceName.match(/ip=([\d.]+)/);
+      const netMatch = saneDeviceName.match(/ip=([\d.]+)/) || saneDeviceName.match(/(\d{1,3}(?:\.\d{1,3}){3})/);
       const ipAddress = netMatch ? netMatch[1] : undefined;
       if (description) {
         const parts = description.split(/\s+/);
@@ -1142,8 +1150,72 @@ const scannerInterface = {
     }
   },
 
+  // Scanneurs réseau eSCL / AirScan (sans pilote) annoncés en Bonjour
+  async detectESCLScanners() {
+    try {
+      const scanners = await discoverESCLScanners();
+      if (scanners.length > 0) {
+        console.log(`📡 eSCL/AirScan: ${scanners.length} scanner(s) réseau détecté(s)`);
+      }
+      return scanners;
+    } catch (error) {
+      console.warn('Détection eSCL:', error.message);
+      return [];
+    }
+  },
+
+  // Résout l'URL eSCL d'un scanneur (URL connue, sinon sondage de son adresse IP)
+  async resolveESCLUrl(scanner) {
+    if (scanner.esclUrl) {
+      try {
+        await probeESCL(scanner.esclUrl, 4000);
+        return scanner.esclUrl;
+      } catch {
+        // l'adresse a pu changer : on retente par IP ci-dessous
+      }
+    }
+    const ip = scanner.ipAddress || scanner.ip;
+    if (ip && /^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+      const found = await probeESCLByIp(ip);
+      if (found) return found.baseUrl;
+    }
+    return null;
+  },
+
+  // Numérisation eSCL : JPEG par page, assemblées en PDF si demandé ou si plusieurs pages
+  async scanWithESCL(esclUrl, options) {
+    const { pages, source, warning, resolution: usedDpi } = await scanESCL(esclUrl, {
+      source: options.scanSource,
+      duplex: options.duplex,
+      resolution: options.resolution,
+      color: options.color,
+      pageSize: options.pageSize,
+    });
+    console.log(`   eSCL: ${pages.length} page(s) reçue(s) depuis ${source === 'Feeder' ? 'le chargeur' : 'la vitre'}`);
+    if (warning) console.log(`   ⚠️ ${warning}`);
+    const wantsImage = /^(jpe?g|png|tiff?)$/i.test(String(options.format || 'PDF'));
+    const stamp = Date.now();
+    if (wantsImage && pages.length === 1) {
+      return { buffer: pages[0], fileName: `scan_${stamp}.jpg`, mimeType: 'image/jpeg' };
+    }
+    const pdf = await PDFDocument.create();
+    for (const jpg of pages) {
+      const img = await pdf.embedJpg(jpg);
+      const page = pdf.addPage([img.width, img.height]);
+      page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+    }
+    // Taille de page physique : ramener les pixels à des points PDF (72 pt/pouce)
+    const dpi = usedDpi || Number(options.resolution) || 300;
+    pdf.getPages().forEach((p) => p.scale(72 / dpi, 72 / dpi));
+    const bytes = await pdf.save();
+    return { buffer: Buffer.from(bytes), fileName: `scan_${stamp}.pdf`, mimeType: 'application/pdf' };
+  },
+
   // Vérifier le statut d'un scanner
   async checkScannerStatus(scanner) {
+    if (scanner.protocol === 'escl' && scanner.esclUrl) {
+      return (await getESCLStatus(scanner.esclUrl)).status;
+    }
     if (scanner.type === 'sane' && scanner.saneDeviceName) {
       try {
         const { stdout } = await execAsync('scanimage -L 2>/dev/null || scanimage -L 2>&1', { timeout: 5000 });
@@ -1282,7 +1354,10 @@ app.get('/api/scanners/detect', async (req, res) => {
     // Détecter selon la plateforme et l'approche
     let detectionPromises = [];
 
-    // Sur macOS/Linux : SANE en priorité, avec fallback USB sur macOS pour améliorer la détection
+    // Scanneurs réseau eSCL/AirScan (sans pilote) : macOS, Linux et Windows
+    const useESCL = !(platform === 'win32' && (useSystemOnly || approach === 'sane'));
+
+    // Sur macOS/Linux : eSCL + SANE, avec fallback USB sur macOS pour améliorer la détection
     if (platform === 'darwin' || platform === 'linux') {
       approach = 'sane';
       detectionPromises = [scannerInterface.detectSANEScanners()];
@@ -1305,6 +1380,10 @@ app.get('/api/scanners/detect', async (req, res) => {
       }
     }
     
+    if (useESCL) {
+      detectionPromises.push(scannerInterface.detectESCLScanners());
+    }
+
     // Utiliser allSettled pour ne pas faire échouer toute la détection si une méthode échoue
     const settled = await Promise.allSettled(detectionPromises);
     const allScanners = [];
@@ -1317,6 +1396,22 @@ app.get('/api/scanners/detect', async (req, res) => {
       }
     }
 
+    // eSCL prioritaire : un appareil vu par SANE ou par IP est remplacé par sa version eSCL
+    const esclIPs = new Set(allScanners.filter(s => s.protocol === 'escl').map(s => s.ipAddress));
+    for (let i = 0; i < allScanners.length; i++) {
+      const s = allScanners[i];
+      if (s.protocol === 'escl' || !s.ipAddress || esclIPs.has(s.ipAddress)) continue;
+      const found = await probeESCLByIp(s.ipAddress).catch(() => null);
+      if (found) {
+        allScanners[i] = toAppScanner({ baseUrl: found.baseUrl, caps: found.caps, ip: s.ipAddress });
+        esclIPs.add(s.ipAddress);
+      }
+    }
+    for (let i = allScanners.length - 1; i >= 0; i--) {
+      const s = allScanners[i];
+      if (s.protocol !== 'escl' && s.ipAddress && esclIPs.has(s.ipAddress)) allScanners.splice(i, 1);
+    }
+
     // IPs déjà couvertes par un scanner SANE (éviter doublon réseau pour même IP)
     const saneIPs = new Set(allScanners.filter(s => s.type === 'sane' && s.ipAddress).map(s => s.ipAddress));
 
@@ -1325,7 +1420,9 @@ app.get('/api/scanners/detect', async (req, res) => {
     const seen = new Set();
     for (const scanner of allScanners) {
       let key;
-      if (scanner.type === 'sane' && scanner.saneDeviceName) {
+      if (scanner.protocol === 'escl') {
+        key = scanner.id;
+      } else if (scanner.type === 'sane' && scanner.saneDeviceName) {
         key = `sane-${scanner.saneDeviceName}`;
       } else if (scanner.type === 'network') {
         if (saneIPs.has(scanner.ipAddress)) continue;
@@ -1362,6 +1459,7 @@ app.get('/api/scanners/detect', async (req, res) => {
     const normalized = uniqueScanners.map(ensureName);
 
     console.log(`✅ Détection terminée: ${normalized.length} scanner(s) trouvé(s)`);
+    console.log(`   - eSCL/AirScan: ${normalized.filter(s => s.protocol === 'escl').length}`);
     console.log(`   - SANE: ${normalized.filter(s => s.type === 'sane').length}`);
     console.log(`   - Réseau: ${normalized.filter(s => s.type === 'network').length}`);
     console.log(`   - TWAIN: ${normalized.filter(s => s.type === 'twain').length}`);
@@ -1411,7 +1509,25 @@ app.post('/api/scanners/:id/scan', async (req, res) => {
     }
     
     let scanResult;
-    
+
+    // 1) Scanneur réseau eSCL/AirScan (sans pilote) : URL connue ou IP qui répond en eSCL
+    const esclUrl = (scanner.protocol === 'escl' || scanner.esclUrl || scanner.ipAddress || scanner.ip)
+      ? await scannerInterface.resolveESCLUrl(scanner)
+      : null;
+    if (esclUrl) {
+      console.log(`   → eSCL/AirScan via ${esclUrl}`);
+      scanResult = await scannerInterface.scanWithESCL(esclUrl, {
+        resolution: resolution || 300,
+        color: color !== false,
+        duplex: duplex || false,
+        format: format || 'PDF',
+        scanSource: effectiveSource,
+        pageSize: effectivePageSize,
+      });
+    } else if (scanner.protocol === 'escl') {
+      throw new Error(`Le scanneur ${scanner.name || ''} ne répond pas sur le réseau. Vérifiez qu'il est allumé et sur le même réseau que cet ordinateur.`.replace('  ', ' '));
+    }
+
     // Choisir la méthode de scan selon le type
     // Cas particulier: scanners réseau Canon via pilote constructeur (TWAIN exposé en WIA)
     const isCanon =
@@ -1422,7 +1538,9 @@ app.post('/api/scanners/:id/scan', async (req, res) => {
     const platform = os.platform();
     const hasNetworkIp = (scanner.type === 'network' && (scanner.ipAddress || scanner.ip));
 
-    if (scanner.type === 'twain' || scanner.twainDeviceId || (scanner.type === 'network' && isCanon)) {
+    if (scanResult) {
+      // déjà numérisé via eSCL
+    } else if (scanner.type === 'twain' || scanner.twainDeviceId || (scanner.type === 'network' && isCanon && platform === 'win32')) {
       // Scanner avec TWAIN/WIA (USB ou réseau Canon déjà ajouté dans Windows)
         scanResult = await scannerInterface.scanWithTWAIN(id, scanner, {
           resolution: resolution || 300,
@@ -1494,7 +1612,7 @@ app.post('/api/scanners/:id/scan', async (req, res) => {
     const platform = os.platform();
     // Message selon la plateforme : SANE sur Mac/Linux, WIA sur Windows
     const scanTroubleshootByPlatform = {
-      darwin: 'Le scan a échoué. À vérifier : 1) Scanner branché et allumé ; 2) SANE installé (brew install sane-backends) ; 3) Scanner reconnu par SANE (scanimage -L dans le terminal). Bac (chargeur) : feuilles en place et chargeur fermé.',
+      darwin: 'Le scan a échoué. À vérifier : 1) Scanner allumé et sur le même réseau que ce Mac (il doit apparaître dans l’app Transfert d’images) ; 2) pour un scanner USB non AirScan : SANE installé (brew install sane-backends) ; 3) Bac (chargeur) : feuilles en place et chargeur fermé.',
       linux: 'Le scan a échoué. À vérifier : 1) Scanner branché et allumé ; 2) sane-backends installé ; 3) Scanner reconnu (scanimage -L). Bac (chargeur) : feuilles en place et chargeur fermé.',
       win32: 'Le scan a échoué. À vérifier : 1) Scanner branché et allumé ; 2) Scanner visible dans Windows (Paramètres > Périphériques > Imprimantes et scanners) ; 3) Pilotes WIA (souvent inclus avec Windows, sinon pilote fabricant). Bac (chargeur) : feuilles en place et chargeur fermé.'
     };
