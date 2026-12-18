@@ -11,13 +11,13 @@ test('le paquet téléchargeable est à jour (sinon : scripts/build-scanner-agen
   assert.deepEqual(JSON.parse(readFileSync(built, 'utf8')), manifest());
 });
 
-test('un paquet par système, chacun avec son seul installateur', () => {
-  for (const platform of ['windows', 'mac']) {
-    const zip = new URL(`agent-numerisation-armp-${platform}.zip`, downloads);
-    assert.ok(existsSync(zip), `paquet ${platform} absent : lancez scripts/build-scanner-agent.sh`);
-    const content = readFileSync(zip).toString('latin1');
-    const other = platform === 'windows' ? 'mac' : 'windows';
-    for (const f of filesFor(platform)) assert.ok(content.includes(`agent-numerisation-armp/${f}`), `${f} manque dans le paquet ${platform}`);
-    for (const f of PLATFORM_FILES[other]) assert.ok(!content.includes(`agent-numerisation-armp/${f}`), `${f} ne doit pas être dans le paquet ${platform}`);
+test('un installateur par système (Windows .exe, Mac .pkg)', () => {
+  for (const file of ['Agent-Numerisation-ARMP-Windows.exe', 'Agent-Numerisation-ARMP-Mac.pkg']) {
+    assert.ok(existsSync(new URL(file, downloads)), `${file} absent : lancez scripts/build-scanner-agent.sh`);
   }
+  const exe = readFileSync(new URL('Agent-Numerisation-ARMP-Windows.exe', downloads));
+  assert.equal(exe.subarray(0, 2).toString('latin1'), 'MZ', 'l’installateur Windows doit être un exécutable');
+  // L'exécutable contient l'agent Windows, pas l'installateur Mac.
+  for (const f of filesFor('windows')) assert.ok(exe.includes(`agent-numerisation-armp/${f}`), `${f} manque dans l’installateur Windows`);
+  for (const f of PLATFORM_FILES.mac) assert.ok(!exe.includes(`agent-numerisation-armp/${f}`), `${f} ne doit pas être dans l’installateur Windows`);
 });
