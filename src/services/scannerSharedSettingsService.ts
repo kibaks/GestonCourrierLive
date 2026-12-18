@@ -195,7 +195,28 @@ export function pickDefaultScanner(list: Scanner[]): Scanner | undefined {
     ?? list[0];
 }
 
-/** Rotation à appliquer pour ce scanneur et cette source (réglée dans l'administration). */
+const LOCAL_ROTATIONS_KEY = 'scanner_rotations_local';
+
+/** Rotations réglées sur ce poste (gardées même si la publication vers le serveur échoue). */
+export function getLocalRotations(): Record<string, ScannerRotation> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LOCAL_ROTATIONS_KEY) || '{}');
+    if (!isObject(raw)) return {};
+    return Object.fromEntries(Object.entries(raw).filter(([, v]) => isObject(v))
+      .map(([id, v]) => [id, { vitre: quarter((v as Record<string, unknown>).vitre), bac: quarter((v as Record<string, unknown>).bac) }]));
+  } catch { return {}; }
+}
+
+export function saveLocalRotations(rotations: Record<string, ScannerRotation>): void {
+  localStorage.setItem(LOCAL_ROTATIONS_KEY, JSON.stringify(rotations));
+}
+
+/**
+ * Rotation à appliquer pour ce scanneur et cette source : celle réglée sur ce poste dans
+ * l'administration si elle existe, sinon celle publiée par l'administration pour tous les postes.
+ */
 export function sharedRotation(scannerId: string, source: 'vitre' | 'bac'): QuarterTurn {
+  const local = getLocalRotations()[scannerId];
+  if (local) return local[source] ?? 0;
   return getSharedSettings()?.scanners.find(s => s.id === scannerId)?.rotation?.[source] ?? 0;
 }

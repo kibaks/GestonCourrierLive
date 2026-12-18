@@ -54,6 +54,7 @@ import { realTimeTaskSyncService } from '../services/realTimeTaskSyncService';
 import { scannerService, checkScannerBackendHealth, Scanner, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanSource, type ScanOrientation, type ScanPageSize } from '../services/scannerService';
 import { syncSharedSettings, pickDefaultScanner } from '../services/scannerSharedSettingsService';
 import { rotateScannedFile } from '../utils/rotateScan';
+import ScanRotationSelect from '../components/scanners/ScanRotationSelect';
 import { userSettingsService } from '../services/userSettingsService';
 import ScannerAgentDownload from '../components/scanners/ScannerAgentDownload';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
@@ -12272,6 +12273,10 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                                scanSettings.orientation === 'portrait' ? 'portrait' : 'auto'}
                             </span>
                           </div>
+                        </div>
+
+                        <div className="mt-3 pt-3 border-t border-slate-200/50">
+                          <ScanRotationSelect scannerId={selectedScanner} source={(scanSettings.scanSource ?? 'vitre') as 'vitre' | 'bac'} />
                         </div>
 
                         <div className="mt-3 pt-3 border-t border-slate-200/50">

@@ -1,5 +1,6 @@
 // Service pour la détection et la gestion des scanners réseau
 import { syncSharedSettings, sharedEsclBases, sharedRotation } from './scannerSharedSettingsService';
+import { rotateScannedFile } from '../utils/rotateScan';
 
 /** Format de sortie du scan */
 export type ScanFormat = 'PDF' | 'JPEG' | 'PNG' | 'TIFF';
@@ -541,8 +542,9 @@ class ScannerService {
           duplex: options.duplex || false,
           format: options.format || 'PDF',
           scanSource: options.scanSource || 'vitre',
-          // Correction propre à ce scanneur, réglée dans l'administration (ex. bac du Canon couché).
-          rotation: sharedRotation(scannerId, (options.scanSource || 'vitre') as 'vitre' | 'bac'),
+          // La rotation est appliquée ici, par l'application (voir plus bas) : l'agent ne tourne rien,
+          // ce qui marche aussi avec un agent ancien qui ignorerait la consigne.
+          rotation: 0,
           pageSize: options.pageSize || 'A4',
           orientation: options.orientation || 'auto',
           imageScaleMode: options.imageScaleMode || 'fill-page'
@@ -567,6 +569,10 @@ class ScannerService {
           );
         }
         let resultFile = new File([blob], fileName, { type: contentType });
+        // Correction propre à ce scanneur et à cette source (administration ou ce poste) :
+        // ex. Canon dont le bac renvoie les pages couchées.
+        const rotation = sharedRotation(scannerId, (options.scanSource || 'vitre') as 'vitre' | 'bac');
+        if (rotation) resultFile = await rotateScannedFile(resultFile, rotation);
         const limitKb = (options.compressionLimitKb != null && options.compressionLimitKb > 0) ? options.compressionLimitKb : 500;
         const shouldCompress = options.compress === true && limitKb > 0;
         const isImageByType = (contentType || '').toLowerCase().includes('image/');

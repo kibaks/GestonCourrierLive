@@ -19,6 +19,7 @@ import { entiteTypeService } from '../services/entiteTypeService';
 import { scannerService, checkScannerBackendHealth, Scanner, type ScanSettings, type ScanPageSize } from '../services/scannerService';
 import { syncSharedSettings, pickDefaultScanner } from '../services/scannerSharedSettingsService';
 import { rotateScannedFile } from '../utils/rotateScan';
+import ScanRotationSelect from '../components/scanners/ScanRotationSelect';
 import { useScanSettings } from '../hooks/useScanSettings';
 import { userSettingsService } from '../services/userSettingsService';
 import jsPDF from 'jspdf';
@@ -2848,6 +2849,9 @@ const EnregistrerCourrier: React.FC = () => {
                           </div>
                           <p className="text-sm font-bold text-slate-900">{scanSettings.resolution || 300} dpi</p>
                         </div>
+                      </div>
+                      <div className="mt-3 pt-3 border-t border-slate-200">
+                        <ScanRotationSelect scannerId={selectedScanner} source={scanSettings.scanSource === 'bac' ? 'bac' : 'vitre'} />
                       </div>
                     </div>
                   </div>
