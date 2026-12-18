@@ -118,7 +118,7 @@ const EnregistrerCourrierListe: React.FC = () => {
   const requestKeys=useRef<Record<string,string>>({});
   const [savePhase,setSavePhase]=useState<'idle'|'creating'|'attachments'>('idle');
   const [receipts,setReceipts]=useState<Record<string,{id:string;reference:string;subject:string}>>({});
-  const [fileFailures,setFileFailures]=useState<Record<string,string[]>>({});
+
   const [batchNotice,setBatchNotice]=useState('');
   const [showNumbering,setShowNumbering]=useState(true);
   const [showEmptyFolders,setShowEmptyFolders]=useState(false);
@@ -850,6 +850,7 @@ const EnregistrerCourrierListe: React.FC = () => {
     for (const r of submissionRows) {
       if (status[r.id] === 'saved') continue;
       const e = validate(r, extraColumns);
+      if (!r.files?.length || r.files.some(f=>!f.size)) e.pieces='Joignez au moins un fichier non vide.';
       if(r.type===TypeCourrier.INTERNE){
         const selected=filterLevels.map(level=>entities.find(entity=>entity.id===r.entiteDestinataire[level.code])).filter((entity):entity is EntiteOrganisationnelle=>!!entity);
         const recipient=selected[selected.length-1] || entities.find(entity=>entity.nom===r.destinataire.trim());
@@ -921,6 +922,7 @@ const EnregistrerCourrierListe: React.FC = () => {
           // (C3) Idempotence : l'API utilise cet UUID pour détecter les
           // re-soumissions et renvoyer le courrier existant au lieu d'un doublon.
           clientRequestId: requestIdByRow[r.id],
+          depotIds: depots.get(r.id),
         } as any;
         // Sécurité C4 (fix 24/08/2026) : ne JAMAIS générer le numéro côté client.
         // L'API Laravel génère la séquence officielle INT-AAAA-NNNN / EXT-AAAA-NNNN
@@ -929,17 +931,21 @@ const EnregistrerCourrierListe: React.FC = () => {
         return data;
       };
 
-      // Uploader les fichiers d'une ligne donnée
-      const uploadFilesForRow = async (c: Courrier, r: RowData) => {
-        if (!r.files || r.files.length === 0) return;
-        const uploadCreePar = user?.id || 'system';
-        const results = await Promise.allSettled(
-          r.files.map(file => categorieFichierService.createFichier(c.id, file.name, file, undefined, uploadCreePar, file.size))
-        );
-        const failedNames=results.flatMap((result,index)=>result.status==='rejected'?[r.files![index].name]:[]);
-        setFileFailures(previous=>({...previous,[r.id]:failedNames}));
-
-      };
+      const depots = new Map<string,string[]>();
+      setSavePhase('attachments');
+      for (const row of pendingRows) {
+        try {
+          depots.set(row.id, await laravelApiService.prepareRegistrationFiles(row.files || []));
+        } catch(error) {
+          const message = error instanceof Error ? error.message : 'Échec du transfert.';
+          setBatchNotice('Lot non enregistré. ' + message);
+          setErrors(prev=>({...prev,[row.id]:{pieces:message}}));
+          setStatus(prev=>({...prev,...Object.fromEntries(pendingRows.map(r=>[r.id,r.id===row.id?'error':'idle']))} as Record<string,RowStatus>));
+          finishSaving();
+          return;
+        }
+      }
+      setSavePhase('creating');
 
       // Sauvegarder le mapping des catégories pour les courriers créés (non-bloquant)
       const saveCategoryMapping = (createdCourriers: Courrier[]) => {
@@ -982,7 +988,7 @@ const EnregistrerCourrierListe: React.FC = () => {
         try {
           const c = await courrierService.createCourrier(buildCourrierData(r));
           rememberReceipt(r,c);
-          await uploadFilesForRow(c, r);
+
           setStatus(p => ({ ...p, [r.id]: 'saved' }));
           return c;
         } catch (error) {
@@ -1021,17 +1027,6 @@ const EnregistrerCourrierListe: React.FC = () => {
         setSavedCount(x => x + successCount);
 
 
-        // Upload fichiers et mapping catégories en arrière-plan (non bloquant pour l'UI)
-        const uploadStart = performance.now();
-        setSavePhase('attachments');
-        await Promise.allSettled(
-          bulkCreated.map((c, idx) => {
-            const r = batchSourceRow(c,pendingRows,requestIdByRow,idx);
-            return r ? uploadFilesForRow(c, r) : Promise.resolve();
-          })
-        ).then(() => {
-          console.log(`[SaveAll] Uploads fichiers terminés en ${(performance.now() - uploadStart).toFixed(0)}ms`);
-        }).catch(e => console.warn('[SaveAll] Uploads fichiers échoués:', e));
         saveCategoryMapping(bulkCreated);
         finishSaving();
         return;
@@ -1431,7 +1426,7 @@ const EnregistrerCourrierListe: React.FC = () => {
             </div>
           </td>
         </tr>
-        {Object.keys(err).length>0&&<tr className="batch-row-error"><td colSpan={6}><p role="alert">Ligne {rows.findIndex(item=>item.id===row.id)+1} : {Object.entries(err).map(([key,message])=>`${key==='_server'?'Enregistrement':({objet:'Objet',expediteur:'Expéditeur',destinataire:'Destinataire',dateReception:'Réception'} as Record<string,string>)[key]||extraColumns.find(column=>column.name===key)?.label||key} — ${message}`).join(' · ')}</p></td></tr>}
+        {Object.keys(err).length>0&&<tr className="batch-row-error"><td colSpan={6}><p role="alert">Ligne {rows.findIndex(item=>item.id===row.id)+1} : {Object.entries(err).map(([key,message])=>`${key==='_server'?'Enregistrement':({pieces:'Pièces jointes',objet:'Objet',expediteur:'Expéditeur',destinataire:'Destinataire',dateReception:'Réception'} as Record<string,string>)[key]||extraColumns.find(column=>column.name===key)?.label||key} — ${message}`).join(' · ')}</p></td></tr>}
         {expanded[row.id] && (
           <tr id={`batch-details-${row.id}`} className={rowBg}>
             <td colSpan={6} className="px-3 pb-3 pt-0">
@@ -1531,7 +1526,7 @@ const EnregistrerCourrierListe: React.FC = () => {
                   {/* ── Fichiers attachés ── */}
                   <div className="border-t border-surface-200 pt-4 mt-4">
                     <div className="flex items-center justify-between mb-3">
-                      <p className="batch-files-heading">Pièces jointes <span>{row.files?.length || 0}</span></p>
+                      <p className="batch-files-heading">Pièces jointes obligatoires <span>{row.files?.length || 0}</span></p>
                       <div className="flex gap-2">
                         <button
                           onClick={() => openAddFileModal(row.id)}
@@ -1669,7 +1664,7 @@ const EnregistrerCourrierListe: React.FC = () => {
         <div className="batch-numbering-note" role={letterNumberError?'alert':'status'}><span>{letterNumberError || (letterNumberLoading ? 'Préparation des numéros de lettres…' : 'Numéros préremplis selon le registre. L’attribution définitive intervient à l’enregistrement.')}</span><button type="button" disabled={letterNumberLoading||saving} onClick={()=>setLetterNumberRefresh(value=>value+1)}>Actualiser</button>{user?.role===Role.SUPER_ADMIN&&<Link to="/parametres?onglet=numerotation">Paramétrer</Link>}</div></div>
       {batchNotice&&<div className="batch-notice" role="alert">{batchNotice}</div>}
       {saving&&<div className="batch-progress" role="status"><FontAwesomeIcon icon={faSpinner} spin/><span>{savePhase==='attachments'?'Transfert des pièces jointes…':'Enregistrement des courriers…'}</span><progress max={rows.length} value={rows.filter(row=>status[row.id]==='saved').length}/><span>Gardez cette page ouverte jusqu’à la fin.</span></div>}
-      {Object.keys(receipts).length>0&&<section className="batch-receipts" aria-label="Résultats de l’enregistrement"><h2>Courriers enregistrés</h2>{Object.entries(receipts).map(([rowId,result])=><div key={rowId}><FontAwesomeIcon icon={faCheckCircle}/><Link to={`/courriers/${result.id}`}><strong>{result.reference}</strong><span>{result.subject}</span></Link>{fileFailures[rowId]?.length>0&&<p role="alert">Pièces à reprendre : {fileFailures[rowId].join(', ')}. Ouvrez le courrier pour les ajouter.</p>}</div>)}</section>}
+      {Object.keys(receipts).length>0&&<section className="batch-receipts" aria-label="Résultats de l’enregistrement"><h2>Courriers enregistrés</h2>{Object.entries(receipts).map(([rowId,result])=><div key={rowId}><FontAwesomeIcon icon={faCheckCircle}/><Link to={`/courriers/${result.id}`}><strong>{result.reference}</strong><span>{result.subject}</span></Link></div>)}</section>}
       {/* Config bar */}
       <div className="px-4 sm:px-6 pt-4 pb-2">
         <div className="flex flex-wrap items-center gap-3 p-3 rounded-2xl bg-white border border-surface-200 shadow-sm">

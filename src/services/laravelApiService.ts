@@ -697,6 +697,25 @@ class LaravelApiService {
    * POST /api/courriers/:courrierId/fichiers — envoi en base64 (JSON) pour éviter l'erreur PHP
    * "unable to create a temporary file" quand le répertoire temporaire système est injoignable.
    */
+  async prepareRegistrationFiles(files: File[]): Promise<string[]> {
+    if (!files.length || files.some(file => !file.size)) throw new Error('Joignez au moins un fichier non vide.');
+    const ids: string[] = [];
+    for (const file of files) {
+      const form = new FormData();
+      form.append('file', file);
+      const result = await apiFetch(this.baseUrl + '/api/depot-pieces', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + (getAuthToken() || '') }, body: form,
+      });
+      const payload = await result.json().catch(() => null);
+      if (!result.ok || !payload?.data?.id) {
+        const reason = result.status === 413 ? 'Fichier trop volumineux. Réduisez sa taille.' : payload?.message || 'Dépôt non confirmé. Réessayez.';
+        throw new Error(file.name + ' — ' + reason);
+      }
+      ids.push(payload.data.id);
+    }
+    return ids;
+  }
+
   async uploadFichier(
     courrierId: string,
     file: File,

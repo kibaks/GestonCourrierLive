@@ -22,7 +22,32 @@
           "value": "1; mode=block"
         }
       ]
+    },
+    {
+      "source": "/downloads/Agent-Numerisation-ARMP-Mac.pkg",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"Agent-Numerisation-ARMP-Mac.pkg\""
+        }
+      ]
+    },
+    {
+      "source": "/downloads/Agent-Numerisation-ARMP-Windows.exe",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"Agent-Numerisation-ARMP-Windows.exe\""
+        }
+      ]
     }
   ]
 }
-
