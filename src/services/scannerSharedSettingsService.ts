@@ -21,7 +21,14 @@ export interface SharedScanner {
   protocol?: 'escl';
   escl?: { base: string };
   capabilities: Scanner['capabilities'];
+  /** Correction de rotation propre au scanneur, par source (degrés, sens horaire). */
+  rotation?: ScannerRotation;
 }
+
+export type QuarterTurn = 0 | 90 | 180 | 270;
+export interface ScannerRotation { vitre: QuarterTurn; bac: QuarterTurn }
+const QUARTERS: QuarterTurn[] = [0, 90, 180, 270];
+const quarter = (value: unknown): QuarterTurn => (QUARTERS.includes(Number(value) as QuarterTurn) ? Number(value) as QuarterTurn : 0);
 
 export interface SharedScannerSettings {
   version: 1;
@@ -53,6 +60,7 @@ export function parseSharedSettings(raw: unknown): SharedScannerSettings | null 
     if (typeof s.id !== 'string' || !s.id || typeof s.name !== 'string') return [];
     const caps = isObject(s.capabilities) ? s.capabilities : {};
     const escl = isObject(s.escl) && typeof s.escl.base === 'string' ? { base: s.escl.base } : undefined;
+    const rotation = isObject(s.rotation) ? { vitre: quarter(s.rotation.vitre), bac: quarter(s.rotation.bac) } : undefined;
     return [{
       id: s.id,
       name: s.name,
@@ -62,6 +70,7 @@ export function parseSharedSettings(raw: unknown): SharedScannerSettings | null 
       ipAddress: typeof s.ipAddress === 'string' ? s.ipAddress : undefined,
       protocol: s.protocol === 'escl' ? 'escl' : undefined,
       escl,
+      rotation,
       capabilities: {
         color: caps.color !== false,
         duplex: caps.duplex === true,
@@ -138,6 +147,7 @@ export async function syncSharedSettings({ force = false } = {}): Promise<Shared
 /** Publie le paramétrage pour tous les postes (administration). */
 export async function publishSharedSettings(input: {
   scanners: Scanner[];
+  rotations?: Record<string, ScannerRotation>;
   defaultScannerId?: string;
   scanSettings: ScanSettings;
   detectionApproach: ScannerDetectionApproach;
@@ -155,6 +165,7 @@ export async function publishSharedSettings(input: {
       protocol: s.protocol,
       escl: s.escl,
       capabilities: s.capabilities,
+      rotation: input.rotations?.[s.id],
     })),
     defaultScannerId: input.defaultScannerId,
     scanSettings: input.scanSettings,
@@ -182,4 +193,9 @@ export function pickDefaultScanner(list: Scanner[]): Scanner | undefined {
     ?? list.find(s => s.id === wanted)
     ?? list.find(s => s.status === 'online')
     ?? list[0];
+}
+
+/** Rotation à appliquer pour ce scanneur et cette source (réglée dans l'administration). */
+export function sharedRotation(scannerId: string, source: 'vitre' | 'bac'): QuarterTurn {
+  return getSharedSettings()?.scanners.find(s => s.id === scannerId)?.rotation?.[source] ?? 0;
 }

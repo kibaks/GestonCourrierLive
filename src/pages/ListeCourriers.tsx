@@ -53,6 +53,7 @@ import { taskCompletionService } from '../services/taskCompletionService';
 import { realTimeTaskSyncService } from '../services/realTimeTaskSyncService';
 import { scannerService, checkScannerBackendHealth, Scanner, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanSource, type ScanOrientation, type ScanPageSize } from '../services/scannerService';
 import { syncSharedSettings, pickDefaultScanner } from '../services/scannerSharedSettingsService';
+import { rotateScannedFile } from '../utils/rotateScan';
 import { userSettingsService } from '../services/userSettingsService';
 import ScannerAgentDownload from '../components/scanners/ScannerAgentDownload';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
@@ -6961,6 +6962,28 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
   }, []);
 
   // Lancer le scan depuis le modal et afficher la prévisualisation
+  // Pivoter le fichier numérisé (le fichier lui-même, pas seulement l'aperçu) avant de le joindre.
+  const [rotatingScan, setRotatingScan] = useState(false);
+  const handleRotateScannedFile = async () => {
+    if (!scanModalPreviewFile || rotatingScan) return;
+    setRotatingScan(true);
+    try {
+      const rotated = await rotateScannedFile(scanModalPreviewFile);
+      if (scanModalPreviewId && laravelApiService.isConfigured()) {
+        laravelApiService.deleteScanPreview(scanModalPreviewId).catch(() => {});
+      }
+      setScanModalPreviewId(null);
+      if (scanModalPreviewUrl) URL.revokeObjectURL(scanModalPreviewUrl);
+      setScanModalPreviewFile(rotated);
+      setScanModalPreviewUrl(URL.createObjectURL(rotated));
+      setImagePreviewRotation(0);
+    } catch (error) {
+      setScanModalError(error instanceof Error ? error.message : 'Rotation du document impossible.');
+    } finally {
+      setRotatingScan(false);
+    }
+  };
+
   const handleScanInModal = async () => {
     setScanModalError(null);
     if (scanBackendStatus === 'error') {
@@ -11962,6 +11985,16 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                               >
                                 <FontAwesomeIcon icon={faLink} className="w-4 h-4" />
                                 <span>Nouvel onglet</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleRotateScannedFile}
+                                disabled={rotatingScan}
+                                title="Tourner le document d’un quart de tour (sens des aiguilles d’une montre)"
+                                className="inline-flex items-center gap-2 px-4 py-2 bg-white/70 backdrop-blur-sm border border-slate-200/50 rounded-xl hover:bg-slate-100 text-slate-700 text-sm font-medium transition-all duration-200 shadow-sm disabled:opacity-60"
+                              >
+                                <FontAwesomeIcon icon={rotatingScan ? faSpinner : faRotateRight} className={`w-4 h-4 ${rotatingScan ? 'animate-spin' : ''}`} />
+                                <span>Pivoter</span>
                               </button>
                             </div>
                             {(() => {

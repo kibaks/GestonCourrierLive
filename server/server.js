@@ -855,6 +855,11 @@ const scannerInterface = {
           $g.DrawImage($bmp, 0, 0, $w, $h)
           $g.Dispose(); $bmp.Dispose(); $bmp = $rotated
         }
+        # Correction propre au scanneur (administration) : quart(s) de tour dans le sens horaire.
+        $rotation = ${[0, 90, 180, 270].includes(Number(options.rotation)) ? Number(options.rotation) : 0}
+        if ($rotation -eq 90) { $bmp.RotateFlip([System.Drawing.RotateFlipType]::Rotate90FlipNone) }
+        elseif ($rotation -eq 180) { $bmp.RotateFlip([System.Drawing.RotateFlipType]::Rotate180FlipNone) }
+        elseif ($rotation -eq 270) { $bmp.RotateFlip([System.Drawing.RotateFlipType]::Rotate270FlipNone) }
         $w = $bmp.Width; $h = $bmp.Height
 
         # Normaliser les dimensions au format de page (A4, Letter, etc.) si demandé
@@ -1310,7 +1315,7 @@ app.post('/api/scanners/:id/scan', async (req, res) => {
   try {
     const { id } = req.params;
     // Toute valeur reçue est filtrée : certaines sont reprises dans des commandes PowerShell / shell.
-    const { resolution, color, duplex, format, scanSource, orientation, pageSize, imageScaleMode } = sanitizeScanOptions(req.body);
+    const { resolution, color, duplex, format, scanSource, orientation, pageSize, imageScaleMode, rotation } = sanitizeScanOptions(req.body);
     
     // Récupérer les informations du scanner depuis la requête ou la base de données
     // Pour l'instant, on utilise le body pour passer les infos du scanner
@@ -1327,7 +1332,7 @@ app.post('/api/scanners/:id/scan', async (req, res) => {
     if (effectiveOrientation !== 'portrait' && effectiveOrientation !== 'landscape') effectiveOrientation = 'auto';
     console.log(`📄 Début du scan avec le scanner ${id}...`);
     const effectivePageSize = (pageSize || 'A4').toString();
-    console.log(`   Options: resolution=${resolution || 300}, color=${color !== false}, format=${format || 'PDF'}, source=${effectiveSource}, pageSize=${effectivePageSize}, orientation=${effectiveOrientation}, imageScaleMode=${imageScaleMode || 'fill-page'}`);
+    console.log(`   Options: resolution=${resolution || 300}, color=${color !== false}, format=${format || 'PDF'}, source=${effectiveSource}, pageSize=${effectivePageSize}, orientation=${effectiveOrientation}, imageScaleMode=${imageScaleMode || 'fill-page'}, rotation=${rotation}°`);
     if (effectiveSource === 'bac') {
       console.log('   → Mode BAC (chargeur ADF) demandé.');
     }
@@ -1346,7 +1351,7 @@ app.post('/api/scanners/:id/scan', async (req, res) => {
 
     if (scanner.escl?.base) {
       // Scanner réseau AirScan / eSCL : numérisation directe, sans pilote fabricant.
-      const result = await esclScan(scanner.escl.base, { resolution: resolution || 300, color: color !== false, duplex: duplex || false, source: effectiveSource, pageSize: effectivePageSize, format, orientation: effectiveOrientation, imageScaleMode: imageScaleMode || 'fill-page' });
+      const result = await esclScan(scanner.escl.base, { resolution: resolution || 300, color: color !== false, duplex: duplex || false, source: effectiveSource, pageSize: effectivePageSize, format, orientation: effectiveOrientation, imageScaleMode: imageScaleMode || 'fill-page', rotation });
       const extension = result.mimeType === 'image/jpeg' ? 'jpg' : 'pdf';
       if (!['PDF', 'JPEG'].includes(format)) console.log(`   Format ${format} non proposé par le scanner : fichier PDF renvoyé.`);
       scanResult = { buffer: result.buffer, mimeType: result.mimeType, fileName: `scan_${Date.now()}.${extension}`, pages: result.pages };
@@ -1360,7 +1365,8 @@ app.post('/api/scanners/:id/scan', async (req, res) => {
           scanSource: effectiveSource,
           pageSize: effectivePageSize,
           orientation: effectiveOrientation,
-          imageScaleMode: imageScaleMode || 'fill-page'
+          imageScaleMode: imageScaleMode || 'fill-page',
+          rotation
         });
     } else if (scanner.type === 'vendor-driver' || scanner.instanceId) {
       // Scanner avec les pilotes du fabricant (ou WIA sur Windows)
@@ -1372,7 +1378,8 @@ app.post('/api/scanners/:id/scan', async (req, res) => {
         scanSource: effectiveSource,
         pageSize: effectivePageSize,
         orientation: effectiveOrientation,
-        imageScaleMode: imageScaleMode || 'fill-page'
+        imageScaleMode: imageScaleMode || 'fill-page',
+        rotation
       });
     } else if (scanner.type === 'sane' && scanner.saneDeviceName && (platform === 'linux' || platform === 'darwin')) {
       // Scanner détecté via SANE (scanimage -L)
@@ -1384,7 +1391,8 @@ app.post('/api/scanners/:id/scan', async (req, res) => {
         scanSource: effectiveSource,
         pageSize: effectivePageSize,
         orientation: effectiveOrientation,
-        imageScaleMode: imageScaleMode || 'fill-page'
+        imageScaleMode: imageScaleMode || 'fill-page',
+        rotation
       });
     } else if (hasNetworkIp && platform === 'win32') {
       // Scanner réseau/Wi‑Fi sous Windows : doit être ajouté dans Windows pour être vu par WIA

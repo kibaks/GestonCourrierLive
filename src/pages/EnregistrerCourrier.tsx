@@ -18,6 +18,7 @@ import { entiteOrganisationnelleService } from '../services/entiteOrganisationne
 import { entiteTypeService } from '../services/entiteTypeService';
 import { scannerService, checkScannerBackendHealth, Scanner, type ScanSettings, type ScanPageSize } from '../services/scannerService';
 import { syncSharedSettings, pickDefaultScanner } from '../services/scannerSharedSettingsService';
+import { rotateScannedFile } from '../utils/rotateScan';
 import { useScanSettings } from '../hooks/useScanSettings';
 import { userSettingsService } from '../services/userSettingsService';
 import jsPDF from 'jspdf';
@@ -72,7 +73,8 @@ import {
   faExpand, faExpandArrowsAlt, faCompressArrowsAlt, faArrowsAlt,
   faArrowsAltH, faArrowsAltV, faExchangeAlt,
   faRandom, faRetweet, faShuffle, faRedoAlt, faUndoAlt,
-  faProjectDiagram, faCodeBranch
+  faProjectDiagram, faCodeBranch,
+  faRotateRight,
 } from '@fortawesome/free-solid-svg-icons';
 
 // Fonction pour vérifier si l'utilisateur a une permission spécifique
@@ -923,6 +925,27 @@ const EnregistrerCourrier: React.FC = () => {
       setScannersLoading(false);
     }
   }, [selectedScanner]);
+
+  // Pivoter le fichier numérisé (le fichier lui-même, pas seulement l'aperçu) avant de le joindre.
+  const [rotatingScan, setRotatingScan] = useState(false);
+  const handleRotateScannedFile = async () => {
+    if (!scanModalPreviewFile || rotatingScan) return;
+    setRotatingScan(true);
+    try {
+      const rotated = await rotateScannedFile(scanModalPreviewFile);
+      if (scanModalPreviewId && laravelApiService.isConfigured()) {
+        laravelApiService.deleteScanPreview(scanModalPreviewId).catch(() => {});
+      }
+      setScanModalPreviewId(null);
+      if (scanModalPreviewUrl) URL.revokeObjectURL(scanModalPreviewUrl);
+      setScanModalPreviewFile(rotated);
+      setScanModalPreviewUrl(URL.createObjectURL(rotated));
+    } catch (error) {
+      setScanModalError(error instanceof Error ? error.message : 'Rotation du document impossible.');
+    } finally {
+      setRotatingScan(false);
+    }
+  };
 
   const handleScanInModal = async () => {
     setScanModalError(null);
@@ -2645,6 +2668,20 @@ const EnregistrerCourrier: React.FC = () => {
                         <p className="text-xs text-slate-500">Aperçu du fichier scanné</p>
                       </div>
                     </div>
+                    {scanModalPreviewUrl && scanModalPreviewFile && (
+                      <div className="flex justify-end mb-2">
+                        <button
+                          type="button"
+                          onClick={handleRotateScannedFile}
+                          disabled={rotatingScan}
+                          title="Tourner le document d’un quart de tour (sens des aiguilles d’une montre)"
+                          className="inline-flex items-center gap-2 px-4 py-2 bg-white/70 backdrop-blur-sm border border-slate-200/50 rounded-xl hover:bg-slate-100 text-slate-700 text-sm font-medium transition-all duration-200 shadow-sm disabled:opacity-60"
+                        >
+                          <FontAwesomeIcon icon={rotatingScan ? faSpinner : faRotateRight} className={`w-4 h-4 ${rotatingScan ? 'animate-spin' : ''}`} />
+                          <span>Pivoter</span>
+                        </button>
+                      </div>
+                    )}
                     <div className="bg-slate-50 rounded-xl border-2 border-dashed border-slate-300 min-h-[380px] flex flex-col overflow-hidden">
                       {scanModalPreviewUrl && scanModalPreviewFile ? (() => {
                         const f = scanModalPreviewFile;

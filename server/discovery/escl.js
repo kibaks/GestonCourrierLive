@@ -142,6 +142,19 @@ export function applyOrientation(pdf, orientation) {
   }
 }
 
+/**
+ * Correction propre au scanneur, appliquée en dernier : certains copieurs renvoient les pages du
+ * chargeur couchées. `rotation` = 90, 180 ou 270 degrés dans le sens horaire, ajoutés à chaque page.
+ */
+export function applyRotation(pdf, rotation) {
+  const turn = [90, 180, 270].includes(Number(rotation)) ? Number(rotation) : 0;
+  if (!turn) return;
+  for (const page of pdf.getPages()) {
+    const current = ((page.getRotation().angle % 360) + 360) % 360;
+    page.setRotation(degrees((current + turn) % 360));
+  }
+}
+
 // Feuilles en points PDF (1/72 de pouce), en portrait.
 const SHEETS = { A4: [595.28, 841.89], A3: [841.89, 1190.55], Letter: [612, 792], Legal: [612, 1008] };
 
@@ -204,8 +217,8 @@ export async function esclScan(base, options = {}) {
     if (!feeder) break;
   }
   if (!pages.length) throw new Error(feeder ? 'Aucune page dans le chargeur.' : 'Le scanner n’a renvoyé aucune page.');
-  // Une seule page en JPEG demandée : on rend l'image telle quelle (orientation laissée au scanner).
-  if (String(options.format || '').toUpperCase() === 'JPEG' && pages.length === 1 && /jpe?g/i.test(pages[0].type)) {
+  // Une seule page en JPEG demandée, sans correction de rotation : l'image telle quelle.
+  if (String(options.format || '').toUpperCase() === 'JPEG' && pages.length === 1 && /jpe?g/i.test(pages[0].type) && !Number(options.rotation)) {
     return { buffer: pages[0].data, mimeType: 'image/jpeg', pages: 1 };
   }
   const pdf = await PDFDocument.create();
@@ -219,5 +232,6 @@ export async function esclScan(base, options = {}) {
     }
   }
   applyOrientation(pdf, options.orientation);
+  applyRotation(pdf, options.rotation);
   return { buffer: Buffer.from(await pdf.save()), mimeType: 'application/pdf', pages: pages.length };
 }

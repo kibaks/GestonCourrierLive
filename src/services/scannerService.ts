@@ -1,5 +1,5 @@
 // Service pour la détection et la gestion des scanners réseau
-import { syncSharedSettings, sharedEsclBases } from './scannerSharedSettingsService';
+import { syncSharedSettings, sharedEsclBases, sharedRotation } from './scannerSharedSettingsService';
 
 /** Format de sortie du scan */
 export type ScanFormat = 'PDF' | 'JPEG' | 'PNG' | 'TIFF';
@@ -541,6 +541,8 @@ class ScannerService {
           duplex: options.duplex || false,
           format: options.format || 'PDF',
           scanSource: options.scanSource || 'vitre',
+          // Correction propre à ce scanneur, réglée dans l'administration (ex. bac du Canon couché).
+          rotation: sharedRotation(scannerId, (options.scanSource || 'vitre') as 'vitre' | 'bac'),
           pageSize: options.pageSize || 'A4',
           orientation: options.orientation || 'auto',
           imageScaleMode: options.imageScaleMode || 'fill-page'
