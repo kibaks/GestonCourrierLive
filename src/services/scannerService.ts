@@ -1,4 +1,5 @@
 // Service pour la détection et la gestion des scanners réseau
+import { syncSharedSettings, sharedEsclBases } from './scannerSharedSettingsService';
 
 /** Format de sortie du scan */
 export type ScanFormat = 'PDF' | 'JPEG' | 'PNG' | 'TIFF';
@@ -239,6 +240,9 @@ class ScannerService {
    */
   async detectScanners(preferSystemDriver?: boolean, approach?: ScannerDetectionApproach): Promise<Scanner[]> {
     try {
+      // Paramétrage de l'administration : appliqué sur ce poste avant la détection
+      // (méthode de détection, réglages, scanneurs).
+      await syncSharedSettings();
       let prefer = preferSystemDriver;
       if (prefer === undefined && typeof localStorage !== 'undefined') {
         try {
@@ -273,6 +277,9 @@ class ScannerService {
       if (approachVal && approachVal !== 'auto') {
         url.searchParams.set('approach', approachVal);
       }
+      // Scanneurs de l'administration : l'agent les vérifie directement par leur adresse,
+      // même s'ils ne s'annoncent pas sur le réseau de ce poste.
+      for (const base of sharedEsclBases()) url.searchParams.append('escl', base);
       const response = await fetch(url.toString(), {
         method: 'GET',
         headers: {

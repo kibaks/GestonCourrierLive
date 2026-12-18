@@ -44,6 +44,24 @@ export function isPrivateIPv4(value) {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
+/**
+ * Adresses eSCL des scanneurs de l'administration, reçues de l'application : seules les adresses
+ * http(s) d'appareils du réseau local sont gardées (20 au plus), sans identifiants ni paramètres.
+ */
+export function sanitizeEsclBases(input) {
+  const list = (Array.isArray(input) ? input : [input]).filter(v => typeof v === 'string').slice(0, 20);
+  const out = new Set();
+  for (const value of list) {
+    try {
+      const url = new URL(value);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) continue;
+      if (!isPrivateIPv4(url.hostname)) continue;
+      out.add(`${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`);
+    } catch { /* adresse ignorée */ }
+  }
+  return [...out];
+}
+
 // Caractères actifs dans une chaîne PowerShell entre guillemets ou dans le shell : $ et ` (expressions),
 // guillemets droits et typographiques (PowerShell traite “ ” „ ‘ ’ comme des guillemets), \ ; | < >
 // et caractères de contrôle. Le reste (parenthèses, &, accents…) est inoffensif entre guillemets.

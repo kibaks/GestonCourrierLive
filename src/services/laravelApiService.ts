@@ -1936,6 +1936,30 @@ class LaravelApiService {
     }
   }
 
+  /** Paramétrage des scanneurs fait dans l'administration (commun à tous les postes). */
+  async getScannerSettings(): Promise<Record<string, unknown> | null> {
+    if (!this.baseUrl) return null;
+    const res = await apiFetch(`${this.baseUrl}/api/scanner/settings`, { method: 'GET', headers: buildHeaders() });
+    if (!res.ok) throw new Error(`Paramétrage des scanneurs : ${res.status}`);
+    const data = await res.json();
+    return data?.data && typeof data.data === 'object' ? data.data : null;
+  }
+
+  /** Enregistre le paramétrage des scanneurs pour tous les postes (administration seulement). */
+  async saveScannerSettings(settings: Record<string, unknown>): Promise<void> {
+    if (!this.baseUrl) throw new Error('API non configurée');
+    const res = await apiFetch(`${this.baseUrl}/api/scanner/settings`, {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify({ data: settings }),
+    });
+    if (!res.ok) {
+      let message = `Enregistrement impossible (${res.status}).`;
+      try { message = (await res.json())?.message || message; } catch { /* réponse non JSON */ }
+      throw new Error(message);
+    }
+  }
+
   /** Config générique par clé (GET /api/config/{key}). */
   async getConfigByKey(key: string): Promise<Record<string, unknown>> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée');
