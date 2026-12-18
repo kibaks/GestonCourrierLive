@@ -46,6 +46,7 @@ import {executeOrientationBatch, orientationResultMessage, resolveOrientationSub
 import { taskCompletionService } from '../services/taskCompletionService';
 import { realTimeTaskSyncService } from '../services/realTimeTaskSyncService';
 import { scannerService, checkScannerBackendHealth, Scanner, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanSource, type ScanOrientation, type ScanPageSize } from '../services/scannerService';
+import { syncSharedSettings, pickDefaultScanner } from '../services/scannerSharedSettingsService';
 import { userSettingsService } from '../services/userSettingsService';
 import ScannerAgentDownload from '../components/scanners/ScannerAgentDownload';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
@@ -6855,7 +6856,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
     const saved = scannerService.getSavedScanners();
     if (saved.length > 0) {
       setScanners(saved);
-      if (!selectedScanner) setSelectedScanner(saved[0].id);
+      if (!selectedScanner) setSelectedScanner((pickDefaultScanner(saved) ?? saved[0]).id);
     }
     setScannersLoading(true);
     checkScannerBackendHealth()
@@ -6863,6 +6864,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
       .catch(() => setScanBackendStatus('error'));
     (async () => {
       try {
+        await syncSharedSettings();
         const [prefer, approach, savedScan] = await Promise.all([
           userSettingsService.getSettings<boolean>('scanner_prefer_system_driver', false),
           userSettingsService.getSettings<string>('scanner_detection_approach', 'auto'),
@@ -6872,11 +6874,11 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
         const detected = await scannerService.detectScanners(!!prefer, (approach === 'auto' || !approach ? undefined : approach as 'sane' | 'network' | 'system'));
         const list = detected.length > 0 ? detected : scannerService.getSavedScanners();
         setScanners(list);
-        if (list.length > 0) setSelectedScanner(list[0].id);
+        if (list.length > 0) setSelectedScanner((pickDefaultScanner(list) ?? list[0]).id);
       } catch {
         const fallback = scannerService.getSavedScanners();
         setScanners(fallback);
-        if (fallback.length > 0) setSelectedScanner(fallback[0].id);
+        if (fallback.length > 0) setSelectedScanner((pickDefaultScanner(fallback) ?? fallback[0]).id);
       } finally {
         setScannersLoading(false);
       }
@@ -6887,6 +6889,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
   const refreshScannersInModal = useCallback(async () => {
     setScannersLoading(true);
     try {
+      await syncSharedSettings();
       const [prefer, approach] = await Promise.all([
         userSettingsService.getSettings<boolean>('scanner_prefer_system_driver', false),
         userSettingsService.getSettings<string>('scanner_detection_approach', 'auto'),
@@ -6894,7 +6897,7 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
       const detected = await scannerService.detectScanners(!!prefer, (approach === 'auto' || !approach ? undefined : approach as 'sane' | 'network' | 'system'));
       const list = detected.length > 0 ? detected : scannerService.getSavedScanners();
       setScanners(list);
-      if (list.length > 0) setSelectedScanner(list[0].id);
+      if (list.length > 0) setSelectedScanner((pickDefaultScanner(list) ?? list[0]).id);
     } catch {
       setScanners(scannerService.getSavedScanners());
       if (scannerService.getSavedScanners().length > 0) setSelectedScanner(scannerService.getSavedScanners()[0].id);

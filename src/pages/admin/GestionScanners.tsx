@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom';
 import { scannerService, Scanner, checkScannerBackendHealth, getScannerServerConfig, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanType, type ScanSource, type ScanOrientation, type ScanPageSize, type ScanImageScaleMode, type ScannerDetectionApproach } from '../../services/scannerService';
 import { userSettingsService } from '../../services/userSettingsService';
 import ScannerAgentDownload from '../../components/scanners/ScannerAgentDownload';
+import { getSharedSettings, publishSharedSettings } from '../../services/scannerSharedSettingsService';
+import { useAuth } from '../../context/AuthContext';
+import { Role } from '../../types';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { 
   faPrint,
@@ -57,6 +60,33 @@ const GestionScanners: React.FC = () => {
   const [backendReachable, setBackendReachable] = useState<boolean | null>(null);
   const [scanSettings, setScanSettings] = useState<ScanSettings>(DEFAULT_SCAN_SETTINGS);
   const [savingScanSettings, setSavingScanSettings] = useState(false);
+  // Paramétrage commun à tous les postes (publié par l'administration sur le serveur).
+  const { hasRole } = useAuth();
+  const isAdmin = hasRole(Role.SUPER_ADMIN);
+  const [defaultScannerId, setDefaultScannerId] = useState<string>(() => getSharedSettings()?.defaultScannerId ?? '');
+  const [publishedAt, setPublishedAt] = useState<string | undefined>(() => getSharedSettings()?.publishedAt);
+  const [publishing, setPublishing] = useState(false);
+  const [publishMessage, setPublishMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const handlePublishForAllPostes = async () => {
+    setPublishing(true);
+    setPublishMessage(null);
+    try {
+      const saved = await publishSharedSettings({
+        scanners,
+        defaultScannerId: defaultScannerId || undefined,
+        scanSettings,
+        detectionApproach,
+        preferSystemDriver,
+      });
+      setPublishedAt(saved.publishedAt);
+      setPublishMessage({ ok: true, text: `Paramétrage appliqué à tous les postes (${saved.scanners.length} scanneur(s)).` });
+    } catch (error) {
+      setPublishMessage({ ok: false, text: error instanceof Error ? error.message : 'Enregistrement impossible.' });
+    } finally {
+      setPublishing(false);
+    }
+  };
 
   useEffect(() => {
     const init = async () => {
@@ -574,6 +604,44 @@ const GestionScanners: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {isAdmin && (
+        <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl">
+          <h3 className="text-sm font-semibold text-indigo-900">Paramétrage commun à tous les postes</h3>
+          <p className="text-xs text-indigo-800 mt-1">
+            Les scanneurs ci-dessous, le scanneur par défaut et les réglages de numérisation de cette page sont repris
+            automatiquement par chaque poste : son agent de numérisation vérifie directement ces scanneurs.
+          </p>
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <label className="text-xs font-medium text-indigo-900">
+              Scanneur par défaut
+              <select
+                value={defaultScannerId}
+                onChange={e => setDefaultScannerId(e.target.value)}
+                className="mt-1 block w-64 rounded-lg border border-indigo-200 bg-white px-2 py-1.5 text-sm text-gray-800"
+              >
+                <option value="">Premier scanneur disponible</option>
+                {scanners.map(s => <option key={s.id} value={s.id}>{s.name}{s.ipAddress ? ` (${s.ipAddress})` : ''}</option>)}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={handlePublishForAllPostes}
+              disabled={publishing}
+              className="px-4 py-2 rounded-lg bg-indigo-700 text-white text-sm font-medium hover:bg-indigo-800 disabled:opacity-60 flex items-center gap-2"
+            >
+              <FontAwesomeIcon icon={publishing ? faSpinner : faSave} className={publishing ? 'animate-spin' : ''} />
+              Appliquer à tous les postes
+            </button>
+          </div>
+          {publishMessage && (
+            <p className={`mt-2 text-xs ${publishMessage.ok ? 'text-emerald-700' : 'text-red-700'}`} role="status">{publishMessage.text}</p>
+          )}
+          {publishedAt && (
+            <p className="mt-1 text-xs text-indigo-700">Dernière publication : {new Date(publishedAt).toLocaleString('fr-FR')}</p>
+          )}
+        </div>
+      )}
 
       {backendReachable === false && (
         <div className="mt-4 p-4 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-3">

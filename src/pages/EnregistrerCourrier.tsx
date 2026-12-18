@@ -17,6 +17,7 @@ import { directionService } from '../services/directionService';
 import { entiteOrganisationnelleService } from '../services/entiteOrganisationnelleService';
 import { entiteTypeService } from '../services/entiteTypeService';
 import { scannerService, checkScannerBackendHealth, Scanner, type ScanSettings, type ScanPageSize } from '../services/scannerService';
+import { syncSharedSettings, pickDefaultScanner } from '../services/scannerSharedSettingsService';
 import { useScanSettings } from '../hooks/useScanSettings';
 import { userSettingsService } from '../services/userSettingsService';
 import jsPDF from 'jspdf';
@@ -908,13 +909,14 @@ const EnregistrerCourrier: React.FC = () => {
   const refreshScannersInModal = useCallback(async () => {
     setScannersLoading(true);
     try {
+      await syncSharedSettings();
       const [prefer, approach] = await Promise.all([
         userSettingsService.getSettings<boolean>('scanner_prefer_system_driver', false),
         userSettingsService.getSettings<string>('scanner_detection_approach', 'auto'),
       ]);
       const detected = await scannerService.detectScanners(!!prefer, (approach === 'auto' || !approach ? undefined : approach as 'sane' | 'network' | 'system'));
       setScanners(detected);
-      if (detected.length > 0 && !selectedScanner) setSelectedScanner(detected[0].id);
+      if (detected.length > 0 && !selectedScanner) setSelectedScanner((pickDefaultScanner(detected) ?? detected[0]).id);
     } catch (e) {''
       console.error('Erreur détection scanners:', e);
     } finally {
@@ -1019,7 +1021,7 @@ const EnregistrerCourrier: React.FC = () => {
     const saved = scannerService.getSavedScanners();
     if (saved.length > 0) {
       setScanners(saved);
-      if (!selectedScanner) setSelectedScanner(saved[0].id);
+      if (!selectedScanner) setSelectedScanner((pickDefaultScanner(saved) ?? saved[0]).id);
     }
     setScannersLoading(true);
     checkScannerBackendHealth()

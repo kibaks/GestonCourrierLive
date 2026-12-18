@@ -12,7 +12,7 @@ import { PDFDocument } from 'pdf-lib';
 import { getDriverDownloadLinks, getDirectDriverLink } from './getDriverLinks.js';
 import { discoverNetworkScanners } from './discovery/index.js';
 import { fetchCapabilities, esclScan } from './discovery/escl.js';
-import { corsMiddleware, sanitizeScanner, sanitizeScanOptions, isIPv4 } from './security.js';
+import { corsMiddleware, sanitizeScanner, sanitizeScanOptions, sanitizeEsclBases, isIPv4 } from './security.js';
 
 const execAsync = promisify(exec);
 
@@ -268,8 +268,8 @@ const scannerInterface = {
 
   // Scanner le réseau pour détecter les scanners réseau
   // Détection réseau par protocoles standards (mDNS/AirScan, WS-Discovery, sondage eSCL).
-  async detectNetworkScanners({ deep = false } = {}) {
-    const { scanners, wsdWithoutEscl } = await discoverNetworkScanners({ deep, log: message => console.log('   ' + message) });
+  async detectNetworkScanners({ deep = false, adminBases = [] } = {}) {
+    const { scanners, wsdWithoutEscl } = await discoverNetworkScanners({ deep, adminBases, log: message => console.log('   ' + message) });
     for (const scanner of scanners) knownEscl.set(scanner.id, scanner.escl.base);
     if (wsdWithoutEscl.length) console.log(`   ${wsdWithoutEscl.length} scanner(s) WSD sans eSCL : ajoutez-les dans Windows (Imprimantes et scanners) pour les utiliser via WIA.`);
     return scanners;
@@ -1184,6 +1184,8 @@ app.get('/api/scanners/detect', async (req, res) => {
 
     const useSystemOnly = preferSystemDriver || approach === 'system';
     const deep = ['1', 'true'].includes(String(req.query.deep || '').toLowerCase());
+    // Scanneurs paramétrés dans l'administration : vérifiés directement par leur adresse.
+    const adminBases = sanitizeEsclBases(req.query.escl ?? []);
 
     // Détecter selon la plateforme et l'approche
     let detectionPromises = [];
@@ -1197,10 +1199,10 @@ app.get('/api/scanners/detect', async (req, res) => {
         detectionPromises.push(scannerInterface.detectUSBScanners());
       }
       // Scanners réseau AirScan (eSCL) : toujours cherchés sur Mac/Linux, SANE étant rarement installé.
-      if (requestedApproach !== 'system') detectionPromises.push(scannerInterface.detectNetworkScanners({ deep }));
+      if (requestedApproach !== 'system') detectionPromises.push(scannerInterface.detectNetworkScanners({ deep, adminBases }));
     } else if (platform === 'win32') {
       if (approach === 'network') {
-        detectionPromises = [scannerInterface.detectNetworkScanners({ deep })];
+        detectionPromises = [scannerInterface.detectNetworkScanners({ deep, adminBases })];
       } else if (approach === 'sane') {
         detectionPromises = []; // SANE non disponible sur Windows
       } else if (useSystemOnly) {
@@ -1210,7 +1212,7 @@ app.get('/api/scanners/detect', async (req, res) => {
         detectionPromises = [
           scannerInterface.detectTWAINScanners(),
           scannerInterface.detectVendorDriverScanners(),
-          scannerInterface.detectNetworkScanners({ deep })
+          scannerInterface.detectNetworkScanners({ deep, adminBases })
         ];
       }
     }
@@ -1315,7 +1317,7 @@ app.post('/api/scanners/:id/scan', async (req, res) => {
     const scanner = sanitizeScanner(req.body.scanner || { id, type: req.body.scannerType || 'twain' }, id);
     // eSCL : seule une adresse trouvée par la détection de cet agent est utilisée
     // (après un redémarrage de l'agent, une détection rapide la retrouve).
-    if (!knownEscl.has(id) && String(id).startsWith('escl-')) await scannerInterface.detectNetworkScanners().catch(() => []);
+    if (!knownEscl.has(id) && String(id).startsWith('escl-')) await scannerInterface.detectNetworkScanners({ adminBases: sanitizeEsclBases(req.body?.scanner?.escl?.base ?? []) }).catch(() => []);
     if (knownEscl.has(id)) { scanner.escl = { base: knownEscl.get(id) }; scanner.protocol = 'escl'; }
     else if (scanner.escl) { delete scanner.escl; delete scanner.protocol; }
     

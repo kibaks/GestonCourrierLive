@@ -201,3 +201,25 @@ test('mémoire des scanners : enregistrés, relus, adresses publiques et ancienn
   writeFileSync(file, 'pas du json');
   assert.deepEqual(loadMemory(file, now), []);
 });
+
+test('détection : un scanneur de l’administration est vérifié directement par son adresse', async () => {
+  const http = await import('node:http');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  process.env.SCANNER_MEMORY_FILE = join(mkdtempSync(join(tmpdir(), 'armp-mem-')), 'known.json');
+  const { discoverNetworkScanners } = await import('./index.js');
+  const server = http.createServer((req, res) => { res.end(req.url === '/eSCL/ScannerCapabilities' ? CAPS : ''); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}/eSCL`;
+    const { scanners } = await discoverNetworkScanners({ timeoutMs: 300, adminBases: [base] });
+    const found = scanners.find(s => s.escl.base === base);
+    assert.ok(found, 'le scanneur de l’administration doit être confirmé');
+    assert.ok(found.discoveredBy.includes('administration'));
+    assert.equal(found.model, 'Canon iR-ADV C3530');
+  } finally {
+    server.close();
+    delete process.env.SCANNER_MEMORY_FILE;
+  }
+});

@@ -43,3 +43,19 @@ test('CORS : application autorisée, autre site refusé, accès réseau privé a
   assert.equal(bad.passed, false);
   assert.equal(run({}).passed, true);
 });
+
+test('adresses eSCL de l’administration : réseau local seulement', async () => {
+  const { sanitizeEsclBases } = await import('./security.js');
+  assert.deepEqual(sanitizeEsclBases([
+    'http://192.168.88.80:8080/eSCL/',
+    'https://10.0.0.5/eSCL',
+    'http://8.8.8.8/eSCL',
+    'http://user:pw@192.168.1.2/eSCL',
+    'http://192.168.1.3/eSCL?x=1',
+    'file:///etc/passwd',
+    'pas une adresse',
+    42,
+  ]), ['http://192.168.88.80:8080/eSCL', 'https://10.0.0.5/eSCL']);
+  assert.deepEqual(sanitizeEsclBases('http://172.16.0.9/eSCL'), ['http://172.16.0.9/eSCL']);
+  assert.equal(sanitizeEsclBases(Array.from({ length: 50 }, (_, i) => `http://10.0.0.${i + 1}/eSCL`)).length, 20);
+});

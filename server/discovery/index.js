@@ -55,14 +55,14 @@ export function toScanner(base, caps, extra = {}) {
   };
 }
 
-export async function discoverNetworkScanners({ timeoutMs = 2500, deep = false, log = () => {} } = {}) {
+export async function discoverNetworkScanners({ timeoutMs = 2500, deep = false, adminBases = [], log = () => {} } = {}) {
   const [mdns, system, wsd] = await Promise.all([
     discoverMdns({ timeoutMs }).catch(() => []),
     discoverSystemMdns({ timeoutMs }).catch(() => []),
     discoverWsd({ timeoutMs }).catch(() => []),
   ]);
   const memory = loadMemory();
-  log(`mDNS : ${mdns.length} annonce(s), système : ${system.length}, WSD : ${wsd.length} réponse(s), mémoire : ${memory.length}`);
+  log(`mDNS : ${mdns.length} annonce(s), système : ${system.length}, WSD : ${wsd.length} réponse(s), mémoire : ${memory.length}, administration : ${adminBases.length}`);
   const candidates = new Map(); // base eSCL -> sources
   const add = (base, source, name) => {
     if (!base) return;
@@ -74,6 +74,8 @@ export async function discoverNetworkScanners({ timeoutMs = 2500, deep = false, 
   for (const service of [...mdns, ...system]) add(esclBaseFromService(service), 'mdns', service.txt.ty || service.instance.split('._')[0]);
   // Scanners déjà trouvés : revérifiés directement, même si le multicast n'a rien donné cette fois.
   for (const known of memory) add(known.base, 'mémoire', known.name);
+  // Scanneurs paramétrés dans l'administration (adresses déjà filtrées : réseau local seulement).
+  for (const base of adminBases) add(base, 'administration');
   const wsdOnly = [];
   for (const device of wsd) {
     if (!device.address) continue;
