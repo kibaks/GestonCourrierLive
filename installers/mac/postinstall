@@ -1,0 +1,30 @@
+#!/bin/bash
+# Installateur macOS (.pkg) de l'agent de numérisation ARMP.
+# Le paquet s'exécute en administrateur ; l'agent, lui, s'installe pour l'utilisateur connecté
+# (dossier ~/Library, LaunchAgent de sa session), via install-agent-mac.sh.
+set -u
+LOG="/tmp/ARMP-agent-numerisation-installation.log"
+exec >>"$LOG" 2>&1
+echo "=== Installation $(date) ==="
+
+USER_NAME="$(stat -f%Su /dev/console)"
+if [[ -z "$USER_NAME" || "$USER_NAME" == "root" || "$USER_NAME" == "loginwindow" ]]; then
+  echo "Aucun utilisateur connecté : ouvrez une session puis relancez l'installateur."
+  exit 1
+fi
+USER_ID="$(id -u "$USER_NAME")"
+
+# Fichiers de l'agent, copiés dans un dossier temporaire lisible par l'utilisateur.
+WORK="$(mktemp -d /tmp/armp-agent.XXXXXX)"
+cp -R "$(dirname "$0")/agent/." "$WORK/"
+chown -R "$USER_NAME" "$WORK"
+
+# Exécuté dans la session de l'utilisateur (son LaunchAgent, son dossier personnel).
+# PATH complété : l'installateur macOS ne voit pas Homebrew ni Node.js par défaut.
+launchctl asuser "$USER_ID" sudo -u "$USER_NAME" -H \
+  /usr/bin/env PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  /bin/bash "$WORK/install-agent-mac.sh"
+STATUS=$?
+rm -rf "$WORK"
+echo "Fin de l'installation (code $STATUS)."
+exit "$STATUS"

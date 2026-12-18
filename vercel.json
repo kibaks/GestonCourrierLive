@@ -24,7 +24,7 @@
       ]
     },
     {
-      "source": "/downloads/Installer-ARMP-Mac.command",
+      "source": "/downloads/Agent-Numerisation-ARMP-Mac.pkg",
       "headers": [
         {
           "key": "Content-Type",
@@ -32,12 +32,12 @@
         },
         {
           "key": "Content-Disposition",
-          "value": "attachment; filename=\"Installer-ARMP-Mac.command\""
+          "value": "attachment; filename=\"Agent-Numerisation-ARMP-Mac.pkg\""
         }
       ]
     },
     {
-      "source": "/downloads/Installer-ARMP-Windows.cmd",
+      "source": "/downloads/Agent-Numerisation-ARMP-Windows.exe",
       "headers": [
         {
           "key": "Content-Type",
@@ -45,7 +45,7 @@
         },
         {
           "key": "Content-Disposition",
-          "value": "attachment; filename=\"Installer-ARMP-Windows.cmd\""
+          "value": "attachment; filename=\"Agent-Numerisation-ARMP-Windows.exe\""
         }
       ]
     }

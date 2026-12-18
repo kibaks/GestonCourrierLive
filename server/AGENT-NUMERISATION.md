@@ -20,19 +20,17 @@ Les scanners AirScan se numérisent **sans pilote fabricant** (badge « Sans pil
 Un scanner WSD sans eSCL doit être ajouté dans Windows (Paramètres › Imprimantes et scanners) ;
 il passe alors par WIA.
 
-## Le plus simple : double-clic
+## Le plus simple : l'installateur
 
-Téléchargez le paquet de votre système depuis l'application (Paramètres › Gestion des scanners ;
-le bouton s'adapte : Windows ou Mac), décompressez-le, puis :
+Dans l'application (Paramètres › Scanners, ou la fenêtre de numérisation), le bouton
+« Télécharger l'installateur » donne automatiquement celui du poste :
 
-- **Windows** : double-cliquez sur `Installer (Windows).cmd`. Si Windows affiche « Windows a
+- **Windows** : `Agent-Numerisation-ARMP-Windows.exe`. Ouvrez-le ; si Windows affiche « Windows a
   protégé votre ordinateur », cliquez sur « Informations complémentaires » puis « Exécuter quand même ».
-- **Mac** : ouvrez le Terminal (Applications › Utilitaires), tapez `bash ` (avec l'espace),
-  glissez `Installer (Mac).command` dans la fenêtre, puis appuyez sur Entrée. Cette méthode
-  fonctionne sur toutes les versions de macOS. Si vous préférez double-cliquer sur le fichier et
-  que macOS le bloque (il vient d'Internet) : sur macOS 15 ou plus récent, Réglages Système ›
-  Confidentialité et sécurité › « Ouvrir quand même » ; sur les versions plus anciennes,
-  clic droit › Ouvrir › Ouvrir.
+- **Mac** : `Agent-Numerisation-ARMP-Mac.pkg`. Ouvrez-le et suivez l'installateur ; si macOS le
+  bloque, sur macOS 15 ou plus récent, Réglages Système › Confidentialité et sécurité › « Ouvrir
+  quand même » ; sur les versions plus anciennes, clic droit › Ouvrir. Journal d'installation :
+  `/tmp/ARMP-agent-numerisation-installation.log`.
 
 Le reste de cette notice décrit l'installation en ligne de commande, qui fait la même chose.
 
