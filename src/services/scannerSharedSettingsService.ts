@@ -34,6 +34,8 @@ export interface SharedScannerSettings {
 }
 
 const LOCAL_KEY = 'scanner_shared_settings';
+/** Publication déjà appliquée sur ce poste (date de publication). */
+const APPLIED_KEY = 'scanner_shared_settings_applied';
 const SCANNERS_KEY = 'scanners';
 const APPROACHES: ScannerDetectionApproach[] = ['auto', 'sane', 'network', 'system'];
 const SYNC_INTERVAL_MS = 2 * 60 * 1000;
@@ -81,12 +83,20 @@ export function parseSharedSettings(raw: unknown): SharedScannerSettings | null 
   };
 }
 
-/** Applique le paramétrage de l'administration sur ce poste. */
+/**
+ * Applique le paramétrage de l'administration sur ce poste.
+ * Les réglages (vitre/bac, résolution, méthode de détection…) ne sont repris qu'à chaque NOUVELLE
+ * publication : entre deux publications, un réglage modifié sur le poste n'est pas écrasé.
+ */
 function applyLocally(settings: SharedScannerSettings): void {
   localStorage.setItem(LOCAL_KEY, JSON.stringify(settings));
-  if (settings.scanSettings) void userSettingsService.saveSettings('scan_settings', settings.scanSettings);
-  if (settings.detectionApproach) void userSettingsService.saveSettings('scanner_detection_approach', settings.detectionApproach);
-  if (settings.preferSystemDriver !== undefined) void userSettingsService.saveSettings('scanner_prefer_system_driver', settings.preferSystemDriver);
+  const publication = settings.publishedAt ?? '';
+  if (publication && localStorage.getItem(APPLIED_KEY) !== publication) {
+    if (settings.scanSettings) void userSettingsService.saveSettings('scan_settings', settings.scanSettings);
+    if (settings.detectionApproach) void userSettingsService.saveSettings('scanner_detection_approach', settings.detectionApproach);
+    if (settings.preferSystemDriver !== undefined) void userSettingsService.saveSettings('scanner_prefer_system_driver', settings.preferSystemDriver);
+    localStorage.setItem(APPLIED_KEY, publication);
+  }
   // Scanneurs de l'administration ajoutés à la liste du poste (ceux déjà connus gardent leur statut).
   let saved: Scanner[] = [];
   try { saved = JSON.parse(localStorage.getItem(SCANNERS_KEY) || '[]'); } catch { saved = []; }
@@ -154,7 +164,9 @@ export async function publishSharedSettings(input: {
   };
   await laravelApiService.saveScannerSettings(settings as unknown as Record<string, unknown>);
   lastSync = Date.now();
+  // Sur le poste de l'administrateur, la publication est déjà appliquée (ses propres réglages).
   localStorage.setItem(LOCAL_KEY, JSON.stringify(settings));
+  if (settings.publishedAt) localStorage.setItem(APPLIED_KEY, settings.publishedAt);
   return settings;
 }
 
