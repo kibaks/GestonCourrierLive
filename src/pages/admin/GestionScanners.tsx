@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { scannerService, Scanner, checkScannerBackendHealth, getScannerServerConfig, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanType, type ScanSource, type ScanOrientation, type ScanPageSize, type ScanImageScaleMode, type ScannerDetectionApproach } from '../../services/scannerService';
 import { userSettingsService } from '../../services/userSettingsService';
 import ScannerAgentDownload from '../../components/scanners/ScannerAgentDownload';
-import { getSharedSettings, publishSharedSettings, type ScannerRotation, type QuarterTurn } from '../../services/scannerSharedSettingsService';
+import { getSharedSettings, publishSharedSettings, getLocalRotations, saveLocalRotations, type ScannerRotation, type QuarterTurn } from '../../services/scannerSharedSettingsService';
 import { useAuth } from '../../context/AuthContext';
 import { Role } from '../../types';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
@@ -66,12 +66,17 @@ const GestionScanners: React.FC = () => {
   const [defaultScannerId, setDefaultScannerId] = useState<string>(() => getSharedSettings()?.defaultScannerId ?? '');
   const [publishedAt, setPublishedAt] = useState<string | undefined>(() => getSharedSettings()?.publishedAt);
   // Rotation par scanneur et par source (ex. Canon dont le bac renvoie les pages couchées).
-  const [rotations, setRotations] = useState<Record<string, ScannerRotation>>(() =>
-    Object.fromEntries((getSharedSettings()?.scanners ?? []).filter(s => s.rotation).map(s => [s.id, s.rotation as ScannerRotation])));
+  const [rotations, setRotations] = useState<Record<string, ScannerRotation>>(() => ({
+    ...getLocalRotations(),
+    ...Object.fromEntries((getSharedSettings()?.scanners ?? []).filter(s => s.rotation).map(s => [s.id, s.rotation as ScannerRotation])),
+  }));
   const setRotation = (scannerId: string, source: 'vitre' | 'bac', value: QuarterTurn) =>
     setRotations(prev => {
       const current: ScannerRotation = prev[scannerId] ?? { vitre: 0, bac: 0 };
-      return { ...prev, [scannerId]: { ...current, [source]: value } };
+      const next = { ...prev, [scannerId]: { ...current, [source]: value } };
+      // Gardé tout de suite sur ce poste : la rotation s'applique ici même si la publication échoue.
+      saveLocalRotations(next);
+      return next;
     });
   const [publishing, setPublishing] = useState(false);
   const [publishMessage, setPublishMessage] = useState<{ ok: boolean; text: string } | null>(null);
