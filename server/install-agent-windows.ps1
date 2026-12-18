@@ -35,7 +35,12 @@ if ($Desinstaller) {
 # 1. Node.js 20 ou plus
 $node = Get-Command node -ErrorAction SilentlyContinue
 $major = 0
-if ($node) { $major = [int]((& node -p 'process.versions.node.split(".")[0]').Trim()) }
+# Version lue avec « node -v » (ex. v24.11.0) : aucun argument entre guillemets, que Windows
+# PowerShell 5.1 transmettrait mal à node (« split(.) », puis expression Null).
+if ($node) {
+  $version = & $node.Source -v 2>$null
+  if ("$version" -match '^v(\d+)') { $major = [int]$Matches[1] }
+}
 if ($major -lt 20) {
   if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     Write-Host 'Node.js 20+ est requis : installez-le depuis https://nodejs.org (version LTS), puis relancez cet installateur.' -ForegroundColor Red
