@@ -1,0 +1,22 @@
+/* Onglets de la boîte des courriers, à la manière de Gmail. */
+.courrier-inbox-tabs{display:flex;gap:2px;overflow-x:auto;padding:0 10px;border-bottom:1px solid #e3e9f4;background:#fff;scrollbar-width:none}
+.courrier-inbox-tabs::-webkit-scrollbar{display:none}
+.courrier-inbox-tab{--tab:#2563eb;position:relative;display:inline-flex;align-items:center;gap:9px;flex-shrink:0;min-height:50px;padding:0 16px;border:0;background:transparent;color:#5b6b84;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;transition:background-color .15s,color .15s}
+.courrier-inbox-tab svg{font-size:13px;opacity:.8}
+.courrier-inbox-tab:hover{background:#f4f7fc;color:#263f65}
+.courrier-inbox-tab::after{content:'';position:absolute;left:10px;right:10px;bottom:0;height:3px;border-radius:3px 3px 0 0;background:transparent}
+.courrier-inbox-tab.is-active{color:var(--tab)}
+.courrier-inbox-tab.is-active::after{background:var(--tab)}
+.courrier-inbox-tab.is-active svg{opacity:1}
+.courrier-inbox-tab:focus-visible{outline:3px solid #adc4fc;outline-offset:-3px;border-radius:8px}
+.courrier-inbox-tab-count{min-width:22px;padding:1px 7px;border-radius:999px;background:#eef2f8;color:#4a5d7a;font-size:11px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}
+.courrier-inbox-tab.is-active .courrier-inbox-tab-count{background:var(--tab);color:#fff}
+.courrier-inbox-tab.is-non-lus{--tab:#1d4ed8}
+.courrier-inbox-tab.is-urgents{--tab:#b91c1c}
+.courrier-inbox-tab.is-a-orienter{--tab:#b45309}
+.courrier-inbox-tab.is-en-cours{--tab:#0369a1}
+.courrier-inbox-tab.is-termines{--tab:#0f766e}
+/* Les onglets à compteur non nul attirent l'œil même inactifs, comme les nouveaux messages de Gmail. */
+.courrier-inbox-tab.is-urgents.has-items:not(.is-active) .courrier-inbox-tab-count{background:#fdecea;color:#a12c20}
+@media(max-width:767px){.courrier-inbox-tabs{padding:0 4px}.courrier-inbox-tab{min-height:46px;padding:0 12px;gap:7px;font-size:12px}}
+@media(prefers-reduced-motion:reduce){.courrier-inbox-tab{transition:none}}

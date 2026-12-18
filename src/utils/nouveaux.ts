@@ -24,9 +24,12 @@ export const getLastListeVisit = (): number => {
 };
 
 /** À appeler quand l'utilisateur consulte la liste : éteint les badges. */
+export const LISTE_VISIT_EVENT = 'sigc:liste-visit';
+
 export const touchListeVisit = (): void => {
   try {
     window.localStorage.setItem(KEY, String(Date.now()));
+    window.dispatchEvent(new Event(LISTE_VISIT_EVENT));
   } catch {
     /* stockage indisponible : on ignore */
   }
@@ -42,3 +45,25 @@ export const isNouveauCourrier = (createdAt: string | number | Date | null | und
 export const countNouveauxCourriers = <T extends { createdAt?: string | number | Date | null }>(
   items: T[]
 ): number => items.filter((c) => isNouveauCourrier(c.createdAt)).length;
+
+export type NouveauxParMenu = {
+  total: number;
+  ENTRANT: { total: number; INTERNE: number; EXTERNE: number };
+  SORTANT: { total: number; INTERNE: number; EXTERNE: number };
+};
+
+/** Nouveaux courriers par entrée du menu : Courriers › Entrant/Sortant › Interne/Externe. Sans sens connu, un courrier compte comme entrant. */
+export const countNouveauxParMenu = <T extends { createdAt?: string | number | Date | null; sens?: string | null; type?: string | null }>(
+  items: T[],
+  isNew: (createdAt: T['createdAt']) => boolean = isNouveauCourrier,
+): NouveauxParMenu => {
+  const counts: NouveauxParMenu = { total: 0, ENTRANT: { total: 0, INTERNE: 0, EXTERNE: 0 }, SORTANT: { total: 0, INTERNE: 0, EXTERNE: 0 } };
+  for (const item of items) {
+    if (!isNew(item.createdAt)) continue;
+    const sens = item.sens === 'SORTANT' ? 'SORTANT' : 'ENTRANT';
+    counts.total += 1;
+    counts[sens].total += 1;
+    if (item.type === 'INTERNE' || item.type === 'EXTERNE') counts[sens][item.type] += 1;
+  }
+  return counts;
+};

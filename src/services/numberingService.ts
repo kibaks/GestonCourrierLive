@@ -1,4 +1,6 @@
 import { getAuthToken, getBaseUrl } from './laravelApiService';
+import { apiErrorMessage, readJson } from '../utils/apiError';
+import { compatDirectUrl } from '../utils/dispatchServiceUrl';
 
 export interface NumberingRule {
   id: string; name: string; scopeType: string; entityId: string | null;
@@ -8,6 +10,7 @@ export interface NumberingRule {
 }
 export interface NumberingEntity { id: string; nom: string; type: string; code: string | null; parentId: string | null; actif: boolean }
 export interface NumberingData {
+  /** Registre du compte connecté (son entité), appliqué par le serveur quand aucune entité n'est envoyée. */
   defaultEntityId?: string | null;
   version: number | null;
   settings: { enabled: boolean; organisation: string; timezone: string; rules: NumberingRule[] };
@@ -17,12 +20,14 @@ export interface NumberingData {
 export async function numberingRequest<T>(path: string, body?: unknown, method = 'POST', signal?: AbortSignal): Promise<T> {
   const base = getBaseUrl();
   if (!base) throw new Error('API non configurée.');
-  const response = await fetch(`${base}/api/numbering/${path}`, {
-    method: body === undefined ? 'GET' : method, signal,
+  const verb = body === undefined ? 'GET' : method;
+  const url = compatDirectUrl(base, `numbering/${path}`, verb, (import.meta as { env?: Record<string, string> }).env?.VITE_DISPATCH_URL) ?? `${base}/api/numbering/${path}`;
+  const response = await fetch(url, {
+    method: verb, signal,
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken() || ''}` },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const json = await response.json();
-  if (!response.ok) throw new Error(json.errors ? Object.values(json.errors).flat().join('\n') : json.message || 'Opération impossible.');
+  const json = await readJson(response);
+  if (!response.ok) throw new Error(apiErrorMessage(response.status, json, '\n'));
   return json.data as T;
 }

@@ -464,9 +464,9 @@ export const formulaireCourrierService = {
    * Utilisé pour le résumé, le modal et le détail du courrier (affichage uniquement des champs configurés).
    * Aucun participant absent de la configuration n’est ajouté automatiquement.
    */
-  getDisplayFields(sens: SensCourrier, type: TypeCourrier): Array<{ id: string; name: string; label: string; type?: ExtraFieldType; icon?: string }> {
+  getDisplayFields(sens: SensCourrier, type: TypeCourrier): Array<{ id: string; name: string; label: string; type?: ExtraFieldType; icon?: string; options?: string[]; min?: number; max?: number }> {
     const config = this.getConfig()[sens]?.[type] || [];
-    const list: Array<{ id: string; name: string; label: string; type?: ExtraFieldType; icon?: string }> = [];
+    const list: Array<{ id: string; name: string; label: string; type?: ExtraFieldType; icon?: string; options?: string[]; min?: number; max?: number }> = [];
     config.forEach((section) => {
       if (!section.columns || !Array.isArray(section.columns)) return;
       section.columns.forEach((column) => {
@@ -479,6 +479,9 @@ export const formulaireCourrierService = {
               label: field.label || field.name,
               type: field.type,
               icon: field.icon,
+              options: field.options,
+              min: field.min,
+              max: field.max,
             });
           }
         });

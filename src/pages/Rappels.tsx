@@ -9,6 +9,8 @@ import { userService } from '../services/userService';
 // taskNotificationService importé si besoin futur
 import { realTimeTaskSyncService } from '../services/realTimeTaskSyncService';
 import { taskCompletionService } from '../services/taskCompletionService';
+import { reminderPayload, reminderError } from '../utils/reminderDispatch';
+import { wakeDispatch } from '../services/dispatchWake';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { 
   faClock, 
@@ -30,7 +32,8 @@ import {
   faMapMarkerAlt,
   faTrash,
   faBroom,
-  faStopwatch
+  faStopwatch,
+  faPaperPlane
 } from '@fortawesome/free-solid-svg-icons';
 
 interface RappelItem {
@@ -77,6 +80,9 @@ const Rappels: React.FC = () => {
   const [filter, setFilter] = useState<'all' | 'pending' | 'sent' | 'stopped'>('all');
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
   const [cleaningAll, setCleaningAll] = useState(false);
+  const [sendingIds, setSendingIds] = useState<Set<string>>(new Set());
+  const [relancedAt, setRelancedAt] = useState<Record<string, Date>>({});
+  const [relanceNotice, setRelanceNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
   const nowTick = useNowTick();
   
   // Panel de detail courrier (slide-over au lieu de naviguer)
@@ -391,6 +397,52 @@ const Rappels: React.FC = () => {
     }
   };
 
+  /** La relance est réservée à qui a confié la tâche et aux administrateurs ; on ne se relance pas soi-même. */
+  const canRelancer = (rappel: RappelItem) => !!user && rappel.assigneA !== user.id && !!rappel.courrier
+    && (rappel.assignePar === user.id || user.role === Role.SUPER_ADMIN);
+
+  /** Relancer : le serveur diffuse la notification sur tous les canaux activés (préférences du destinataire). */
+  const sendRelance = async (rappel: RappelItem): Promise<boolean> => {
+    setSendingIds(prev => new Set(prev).add(rappel.id));
+    try {
+      await laravelApiService.createNotification(reminderPayload({
+        assignationId: rappel.assignationId,
+        courrierId: rappel.courrierId,
+        assigneA: rappel.assigneA,
+        reference: rappel.courrier ? courrierReferences(rappel.courrier) : 'Courrier',
+        objet: rappel.courrier?.objet,
+        dueAt: rappel.dateRappel,
+        overdue: rappel.dateRappel.getTime() < Date.now(),
+      }));
+      setRelancedAt(prev => ({ ...prev, [rappel.id]: new Date() }));
+      void wakeDispatch(0);
+      return true;
+    } catch (err) {
+      setRelanceNotice({ tone: 'bad', text: reminderError(err) });
+      return false;
+    } finally {
+      setSendingIds(prev => { const s = new Set(prev); s.delete(rappel.id); return s; });
+    }
+  };
+
+  const handleRelancer = async (rappel: RappelItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (sendingIds.has(rappel.id)) return;
+    if (await sendRelance(rappel)) {
+      const nom = userService.getUserById(rappel.assigneA)?.nom || 'le destinataire';
+      setRelanceNotice({ tone: 'ok', text: `Relance envoyée à ${nom} : dans l’application et sur chaque canal activé (e-mail, WhatsApp, SMS) selon ses préférences.` });
+    }
+  };
+
+  /** Relancer d’un coup toutes les tâches en retard que l’on peut relancer. */
+  const handleRelancerRetards = async () => {
+    const targets = rappels.filter(r => canRelancer(r) && !r.actionCompleted && r.assignationStatut !== 'TERMINE' && r.dateRappel.getTime() < Date.now() && !relancedAt[r.id]);
+    if (!targets.length) return;
+    let sent = 0;
+    for (const r of targets) if (await sendRelance(r)) sent++;
+    if (sent) setRelanceNotice({ tone: sent === targets.length ? 'ok' : 'bad', text: `${sent} relance${sent > 1 ? 's' : ''} envoyée${sent > 1 ? 's' : ''} sur ${targets.length}, sur tous les canaux activés.` });
+  };
+
   /** Nettoyer toutes les tâches terminées et arrêtées d'un coup. */
   const handleCleanCompleted = async () => {
     const completed = rappels.filter(r => r.actionCompleted || r.assignationStatut === 'TERMINE');
@@ -459,6 +511,7 @@ const Rappels: React.FC = () => {
   const statsEnCours = rappels.filter(r => r.dateRappel.getTime() >= nowTick && !r.actionCompleted && r.assignationStatut !== 'TERMINE').length;
   const statsTermines = rappels.filter(r => r.actionCompleted && r.assignationStatut !== 'TERMINE').length;
   const statsArretes = rappels.filter(r => r.assignationStatut === 'TERMINE').length;
+  const relancables = rappels.filter(r => canRelancer(r) && !r.actionCompleted && r.assignationStatut !== 'TERMINE' && r.dateRappel.getTime() < nowTick && !relancedAt[r.id]).length;
 
   // Charger au montage
   useEffect(() => {
@@ -525,6 +578,17 @@ const Rappels: React.FC = () => {
                 >
                   <FontAwesomeIcon icon={faBroom} className={cleaningAll ? 'animate-spin' : ''} />
                   <span className="hidden sm:inline">Nettoyer ({statsTermines + statsArretes})</span>
+                </button>
+              )}
+              {relancables > 0 && (
+                <button
+                  onClick={handleRelancerRetards}
+                  disabled={sendingIds.size > 0}
+                  className="bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-white rounded-lg px-4 py-2 text-sm font-medium flex items-center gap-2 transition-colors shadow-sm"
+                  title="Relancer chaque destinataire en retard sur tous les canaux activés"
+                >
+                  <FontAwesomeIcon icon={sendingIds.size > 0 ? faSync : faPaperPlane} className={sendingIds.size > 0 ? 'animate-spin' : ''} />
+                  <span className="hidden sm:inline">Relancer les retards ({relancables})</span>
                 </button>
               )}
               <button
@@ -633,6 +697,13 @@ const Rappels: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-2">
+            {relanceNotice && (
+              <div role="status" className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${relanceNotice.tone === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-700'}`}>
+                <FontAwesomeIcon icon={relanceNotice.tone === 'ok' ? faPaperPlane : faExclamationTriangle} className="mt-0.5" />
+                <span className="flex-1">{relanceNotice.text}</span>
+                <button onClick={() => setRelanceNotice(null)} aria-label="Fermer" className="opacity-60 hover:opacity-100"><FontAwesomeIcon icon={faTimes} /></button>
+              </div>
+            )}
             {filteredRappels.map((rappel) => {
               const isStopped = rappel.assignationStatut === 'TERMINE';
               const isCompleted = rappel.actionCompleted || isStopped;
@@ -757,6 +828,19 @@ const Rappels: React.FC = () => {
                         </div>
                         <div className="text-xs text-slate-600 font-medium max-w-[160px] truncate">{rappel.requiredAction}</div>
                       </div>
+                    )}
+
+                    {/* Relancer — diffusion sur tous les canaux activés */}
+                    {!isCompleted && canRelancer(rappel) && (
+                      <button
+                        onClick={(e) => handleRelancer(rappel, e)}
+                        disabled={sendingIds.has(rappel.id)}
+                        className={`flex-shrink-0 px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 border disabled:opacity-60 ${relancedAt[rappel.id] ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'}`}
+                        title={relancedAt[rappel.id] ? `Relancé à ${relancedAt[rappel.id].toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })} — cliquer pour relancer à nouveau` : 'Envoyer un rappel au destinataire sur tous les canaux activés'}
+                      >
+                        <FontAwesomeIcon icon={sendingIds.has(rappel.id) ? faSync : relancedAt[rappel.id] ? faCheck : faPaperPlane} className={sendingIds.has(rappel.id) ? 'animate-spin' : ''} />
+                        <span className="hidden lg:inline">{relancedAt[rappel.id] ? `Relancé ${relancedAt[rappel.id].toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : 'Relancer'}</span>
+                      </button>
                     )}
 
                     {/* Bouton voir — uniquement si tâche active */}

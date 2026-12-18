@@ -1,3 +1,4 @@
+import {AnnotationTimer, DurationPicker, type AnnotationClock} from './AnnotationTimer';
 import {annotationsForContext} from '../utils/annotationScope';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
@@ -21,7 +22,7 @@ import {
   faEraser,
 } from '@fortawesome/free-solid-svg-icons';
 import type { Annotation } from '../types';
-import { laravelApiService } from '../services/laravelApiService';
+import { laravelApiService, renewAnnotationSession } from '../services/laravelApiService';
 
 /**
  * PdfAnnotator — annotations sur le document (PDF, style Word/PDF).
@@ -35,6 +36,13 @@ import { laravelApiService } from '../services/laravelApiService';
  * Coordonnées normalisées 0..1000 (indépendantes du zoom) ; pdfjs-dist 5.x.
  * Rétrocompatibilité : les annotations sans position restent affichées dans la Timeline.
  */
+
+function annotationDelay(note: Annotation & {workingMinutes?:number|null}) {
+  const minutes = note.workingMinutes;
+  if (!minutes || !Number.isSafeInteger(minutes) || minutes < 1) return '';
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return 'Délai ouvrable · ' + [h && h + ' h', m && m + ' min'].filter(Boolean).join(' ');
+}
 
 type Tool = 'COMMENTER' | 'ENCRE' | 'TEXTE' | 'TAMPON' | 'SIGNATURE';
 
@@ -160,17 +168,20 @@ export interface PdfAnnotatorProps {
   fileUrl: string; // blob: URL du PDF
   fileName: string;
   initialPage?: number;
+  resolutionOnly?: boolean;
+  clock?: AnnotationClock;
   annotations: Annotation[]; // toutes les annotations du courrier
   canAnnotate: boolean;
   canManageAnnotation?: (a: Annotation) => boolean; // P2 : auteur ou DG/SUPER_ADMIN
   resolveAuthorName: (userId: string) => string;
+  resolveOrganisation?: (note: Annotation) => string | undefined;
   onClose: () => void;
   onAnnotationCreated: (a: Annotation) => void;
   /**
    * P10 — cible de l'étape workflow créée automatiquement avec chaque annotation
    * (DG uniquement). null/absent = cible par défaut (enregistreur du courrier).
    */
-  workflowTarget?: { type: 'ENTITE' | 'USER'; id: string; nom: string } | null;
+  workflowTarget?: { type: 'ENTITE' | 'USER'; id: string; nom: string; minutes: number } | null;
 }
 
 const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
@@ -183,9 +194,12 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   canAnnotate,
   canManageAnnotation,
   resolveAuthorName,
+  resolveOrganisation,
   onClose,
   onAnnotationCreated,
   workflowTarget,
+  clock,
+  resolutionOnly=false,
 }) => {
   const [scale, setScale] = useState(1.25);
   const [dims, setDims] = useState<PageDim[]>([]);
@@ -195,11 +209,19 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   const [currentPage, setCurrentPage] = useState(initialPage);
   const [pending, setPending] = useState<PendingSelection | null>(null);
   const [draftOpen, setDraftOpen] = useState(false); // P6 : formulaire flottant ouvert (sticky, en avant-plan)
+  const [delayOverride,setDelayOverride] = useState<number|null>(null);
+  const commentMinutes = Number(delayOverride ?? workflowTarget?.minutes);
+  const validDelay = Number.isSafeInteger(commentMinutes) && commentMinutes >= 1 && commentMinutes <= 525600;
   const [draftContent, setDraftContent] = useState('');
   const [draftDecision, setDraftDecision] = useState<'' | 'FAVORABLE' | 'A_REVOIR' | 'INFO'>('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [hoverId, setFocusedId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const lastDetailId = useRef<string | null>(null);
+  const lastCard = useRef<HTMLButtonElement | null>(null);
   const [sessionExtras, setSessionExtras] = useState<Annotation[]>([]);
 
   // ——— P2 : outils du « stylo du DG » ———
@@ -228,6 +250,22 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   const scaleRef = useRef(scale);
   scaleRef.current = scale;
   const drawingRef = useRef<{ pageNum: number; points: number[][] } | null>(null);
+
+  useEffect(() => {
+    drawingRef.current = null;
+    setDrawingPoints(null);
+    setDrawingPage(null);
+    setPending(null);
+    setDraftOpen(false);
+    setDraftContent('');
+    setDraftDecision('');
+    setTextDraft(null);
+    setTextValue('');
+    setSignDraft(null);
+    setReplyTo(null);
+    setReplyText('');
+    setTool('COMMENTER');
+  }, [courrierId, fichierId, workflowTarget?.type, workflowTarget?.id, canAnnotate]);
 
   // Annotations de CE fichier, ancrées (page + position), triées par création croissante.
   const fileAnnotations = useMemo(() => {
@@ -262,6 +300,21 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   // P2 : fils de réponse (réponses = annotations avec parentId).
   const topLevelAnnotations = useMemo(() => fileAnnotations.filter((a) => !a.parentId), [fileAnnotations]);
   const repliesOf = useCallback((id: string) => fileAnnotations.filter((a) => a.parentId === id), [fileAnnotations]);
+
+  const detail = topLevelAnnotations.find(note => note.id === detailId);
+  const focusedId = detail?.id ?? hoverId;
+  const closeDetail = useCallback(() => {
+    setDetailId(null);
+    setFocusedId(null);
+    setConfirmDeleteId(null);
+    requestAnimationFrame(() => lastCard.current?.focus());
+  }, []);
+  useEffect(() => {
+    if (detail) {
+      if (panelRef.current) panelRef.current.scrollTop = 0;
+      backRef.current?.focus({preventScroll:true});
+    }
+  }, [detail?.id]);
 
   const scrollToPage = useCallback((n: number) => {
     const c = scrollRef.current;
@@ -431,6 +484,11 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
         cancelDraft();
         return;
       }
+      if (detail) {
+        e.stopPropagation();
+        closeDetail();
+        return;
+      }
       onClose();
     };
     const c = scrollRef.current;
@@ -441,7 +499,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       window.removeEventListener('keydown', onKey);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose, textDraft, signDraft, pending, draftOpen]);
+  }, [onClose, textDraft, signDraft, pending, draftOpen, detail, closeDetail]);
 
   // Détection de la sélection de texte (fin de souris) — outil « Commenter » uniquement.
   const handleMouseUp = useCallback(
@@ -494,6 +552,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
 
   const openDraftFor = useCallback((p: PendingSelection) => {
     setPending(p);
+    setDelayOverride(null);
     setDraftOpen(true);
     setDraftContent('');
     setDraftDecision('');
@@ -526,6 +585,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
     decision?: 'FAVORABLE' | 'A_REVOIR' | 'INFO';
     parentId?: string;
   }) => {
+    if (!canAnnotate || !workflowTarget?.id) throw new Error('Choisissez une cible pour annoter.');
     const created = await laravelApiService.createAnnotation({
       courrierId,
       contenu: partial.contenu,
@@ -540,6 +600,9 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       // P10 — cible de l'étape workflow (entité ou utilisateur)
       workflowTarget: workflowTarget ?? undefined,
     });
+    if (created.courrierId !== courrierId || created.fichierId !== fichierId) {
+      throw new Error('L’annotation reçue ne correspond pas au document ouvert.');
+    }
     setSessionExtras((prev) => [...prev, created]);
     onAnnotationCreated(created);
     return created;
@@ -758,6 +821,24 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
     }
   };
 
+  useEffect(() => {
+    let lastCheck = 0;
+    const onActivity = () => {
+      if (document.hidden || Date.now() - lastCheck < 30_000) return;
+      lastCheck = Date.now();
+      void renewAnnotationSession();
+    };
+    onActivity();
+    window.addEventListener('pointerdown', onActivity);
+    window.addEventListener('keydown', onActivity);
+    window.addEventListener('scroll', onActivity, true);
+    return () => {
+      window.removeEventListener('pointerdown', onActivity);
+      window.removeEventListener('keydown', onActivity);
+      window.removeEventListener('scroll', onActivity, true);
+    };
+  }, []);
+
   const toggleStatut = async (a: Annotation) => {
     const next = a.statut === 'RESOLU' ? 'OUVERT' : 'RESOLU';
     setSaving(true);
@@ -833,6 +914,23 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       const rgb = pdfLib.rgb;
       const degrees = pdfLib.degrees;
 
+      // Les réponses n'ont pas de coordonnées propres. Regrouper leurs unités sur la note.
+      const organisations = new Map<string, Set<string>>();
+      for (const note of fileAnnotations) {
+        const name = resolveOrganisation?.(note)?.trim();
+        if (!name) {
+          if (resolveOrganisation && (('targetEntityId' in note && note.targetEntityId) ||
+            ('targetUserId' in note && note.targetUserId))) {
+            throw new Error('Organisation indisponible. Réessayez après le chargement des affectations.');
+          }
+          continue;
+        }
+        const key = note.parentId || note.id;
+        const names = organisations.get(key) ?? new Set<string>();
+        names.add(name);
+        organisations.set(key, names);
+      }
+
       for (const a of fileAnnotations) {
         if (a.page == null || !a.position) continue;
         let page: any;
@@ -897,6 +995,45 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
             console.warn('[PdfAnnotator] Signature illisible à l’export:', e);
           }
         }
+
+        const names = new Set(organisations.get(a.id));
+        if (annotationDelay(a)) names.add(annotationDelay(a));
+        if (names.size) {
+          // Mesurer le texte en points PDF pour garder le libellé entier dans la page.
+          const size = 8;
+          const padding = 3;
+          const maxWidth = Math.min(240, W - 4 * padding);
+          const measure = (value: string) => helvBold.widthOfTextAtSize(value, size);
+          const lines: string[] = [];
+          for (const name of names) {
+            let line = '';
+            for (const word of name.normalize('NFC').split(/\s+/)) {
+              if (line && measure(line + ' ' + word) > maxWidth) {
+                lines.push(line);
+                line = '';
+              }
+              if (line) line += ' ';
+              for (const char of word) {
+                if (line && measure(line + char) > maxWidth) {
+                  lines.push(line);
+                  line = '';
+                }
+                line += char;
+              }
+            }
+            if (line) lines.push(line);
+          }
+          const width = Math.max(...lines.map(measure)) + 2 * padding;
+          const height = lines.length * 10 + 2 * padding;
+          const x = clamp(x0, padding, W - width - padding);
+          const above = y0 + h + 2;
+          const y = above + height <= H - padding ? above : Math.max(padding, y0 - height - 2);
+          page.drawRectangle({ x, y, width, height, color: rgb(0.94, 0.95, 1), opacity: 0.97 });
+          lines.forEach((line, index) => page.drawText(line, {
+            x: x + padding, y: y + height - padding - size - index * 10,
+            font: helvBold, size, color: rgb(0.19, 0.18, 0.51),
+          }));
+        }
       }
 
       const outBytes = await doc.save();
@@ -916,7 +1053,11 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   };
 
   const saveComment = useCallback(async () => {
-    if (!pending) return;
+    if (!canAnnotate || !workflowTarget?.id || !pending) return;
+    if (!validDelay) {
+      setSaveError('Précisez de 1 à 525 600 minutes ouvrables.');
+      return;
+    }
     if (!draftContent.trim()) {
       setSaveError('Le message est obligatoire.');
       return;
@@ -935,8 +1076,11 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
         kind: 'COMMENTAIRE',
         decision: draftDecision === '' ? undefined : draftDecision,
         // P10 — cible de l'étape workflow (entité ou utilisateur)
-        workflowTarget: workflowTarget ?? undefined,
+        workflowTarget: Object.assign({}, workflowTarget, {minutes:commentMinutes}),
       });
+      if (created.courrierId !== courrierId || created.fichierId !== fichierId) {
+        throw new Error('L’annotation reçue ne correspond pas au document ouvert.');
+      }
       setSessionExtras((prev) => [...prev, created]);
       setPending(null);
       window.getSelection()?.removeAllRanges();
@@ -946,19 +1090,39 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
     } finally {
       setSaving(false);
     }
-  }, [pending, draftContent, draftDecision, courrierId, fichierId, fileName, onAnnotationCreated, workflowTarget]);
+  }, [canAnnotate, commentMinutes, validDelay, pending, draftContent, draftDecision, courrierId, fichierId, fileName, onAnnotationCreated, workflowTarget]);
 
-  const focusAnnotation = useCallback(
-    (a: Annotation) => {
-      if (a.page) scrollToPage(a.page);
-      setFocusedId(a.id);
-      window.setTimeout(() => setFocusedId((f) => (f === a.id ? null : f)), 2000);
-    },
-    [scrollToPage]
-  );
+  const focusAnnotation = useCallback((a: Annotation) => {
+    lastDetailId.current = a.id;
+    setDetailId(a.id);
+    setConfirmDeleteId(null);
+    const container = scrollRef.current;
+    const page = container?.querySelector<HTMLElement>(`[data-page="${a.page}"]`);
+    if (!container || !page || !a.position) return;
+    const bounds = page.getBoundingClientRect();
+    const viewport = container.getBoundingClientRect();
+    const {x,y,w,h} = a.position;
+    container.scrollTo({
+      left: container.scrollLeft + bounds.left - viewport.left + bounds.width * (x+w/2)/1000 - container.clientWidth/2,
+      top: container.scrollTop + bounds.top - viewport.top + bounds.height * (y+h/2)/1000 - container.clientHeight/2,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    });
+  }, []);
 
   const totalComments = fileAnnotations.length;
   const toolActive = canAnnotate && tool !== 'COMMENTER';
+
+  const markProps = (a:Annotation) => toolActive || a.parentId ? {} : {
+    role:'button', tabIndex:0,
+    'aria-label':`Détail de l’annotation · ${KIND_META[a.kind || 'COMMENTAIRE']?.label} · page ${a.page}`,
+    onClick: () => focusAnnotation(a),
+    onKeyDown: (event:React.KeyboardEvent) => {
+      if (event.key==='Enter' || event.key===' ') {
+        event.preventDefault();
+        focusAnnotation(a);
+      }
+    },
+  };
 
   const TOOL_BUTTONS: { id: Tool; icon: typeof faPen; label: string; title: string }[] = [
     { id: 'COMMENTER', icon: faCommentDots, label: '', title: 'Commenter (sélectionner du texte)' },
@@ -978,6 +1142,8 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
            La sélection continue de fonctionner (hitbox + surbrillance ::selection). */
         .pdf-ann-text span { position: absolute; white-space: pre; pointer-events: auto; user-select: text; line-height: 1; color: transparent; text-shadow: none; }
         .pdf-ann-page { position: relative; }
+        .pdf-ann-page [role="button"] { pointer-events: auto; cursor: pointer; }
+        .pdf-ann-page polyline[role="button"] { pointer-events: stroke; }
         .stamp-render { transform: rotate(-8deg); }
       `}</style>
 
@@ -1163,7 +1329,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
               />
 
               {/* Tracés vectoriels : surlignages (COMMENTAIRE) + encre (TRACE) */}
-              <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 pointer-events-none">
+              <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
                 {pageAnns.map((a) => {
                   if (!a.position) return null;
                   const kind = a.kind || 'COMMENTAIRE';
@@ -1171,6 +1337,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                     return (
                       <rect
                         key={a.id}
+                        {...markProps(a)}
                         x={a.position.x}
                         y={a.position.y}
                         width={a.position.w}
@@ -1187,6 +1354,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                     return (
                       <polyline
                         key={a.id}
+                        {...markProps(a)}
                         points={a.position.points.map((pt) => pt.join(',')).join(' ')}
                         fill="none"
                         stroke={a.position.color || '#dc2626'}
@@ -1231,7 +1399,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
               </svg>
 
               {/* Calque HTML : boîtes de texte, tampons, signatures */}
-              <div className="absolute inset-0 pointer-events-none">
+              <div className="absolute inset-0 w-full h-full pointer-events-none">
                 {pageAnns.map((a) => {
                   if (!a.position) return null;
                   const kind = a.kind || 'COMMENTAIRE';
@@ -1239,15 +1407,19 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                   const top = `${a.position.y / 10}%`;
                   const width = `${a.position.w / 10}%`;
                   if (kind === 'TEXTE') {
+                    const organisation = resolveOrganisation?.(a);
                     return (
                       <div
                         key={a.id}
+                        {...markProps(a)}
                         className={`absolute p-1.5 border bg-amber-50/95 rounded shadow-sm ${
                           focusedId === a.id ? 'ring-2 ring-amber-400' : 'border-slate-400/70'
                         }`}
                         style={{ left, top, width }}
                         title={`${resolveAuthorName(a.auteur)} — ${a.contenu.slice(0, 140)}`}
                       >
+                        {annotationDelay(a) && <p className="text-[10px] font-semibold">{annotationDelay(a)}</p>}
+                        {organisation && <p className="mb-1 break-words text-[10px] font-semibold leading-tight text-indigo-800">{organisation}</p>}
                         <p className="text-[11px] leading-snug text-slate-800 whitespace-pre-wrap break-words">{a.contenu}</p>
                         <p className="text-[9px] text-slate-400 mt-0.5">{resolveAuthorName(a.auteur)}</p>
                       </div>
@@ -1258,6 +1430,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                     return (
                       <div
                         key={a.id}
+                        {...markProps(a)}
                         className={`stamp-render absolute flex items-center justify-center border-4 rounded font-black uppercase tracking-widest ${meta.cls} ${
                           focusedId === a.id ? 'ring-2 ring-blue-400' : ''
                         }`}
@@ -1272,6 +1445,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                     return (
                       <img
                         key={a.id}
+                        {...markProps(a)}
                         src={a.position.image}
                         alt={`Signature de ${resolveAuthorName(a.auteur)}`}
                         className={`absolute ${focusedId === a.id ? 'ring-2 ring-blue-400' : ''}`}
@@ -1342,7 +1516,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                   className="absolute z-40 w-[300px] max-w-[86%] bg-white border-2 border-blue-400 rounded-xl shadow-2xl p-3"
                   style={{
                     left: clamp(pending.left - 12, 8, Math.max(8, p.width - 308)),
-                    top: pending.top + 8 + 208 <= p.height - 8 ? pending.top + 8 : Math.max(8, pending.top - 216),
+                    top: pending.top + 8 + 380 <= p.height - 8 ? pending.top + 8 : Math.max(8, pending.top - 388),
                   }}
                 >
                   <div className="flex items-center gap-2 mb-1.5">
@@ -1360,6 +1534,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                   <p className="text-[11px] text-slate-500 italic bg-slate-50 border border-slate-200 rounded-lg p-1.5 mb-2 line-clamp-2">
                     « {pending.text} »
                   </p>
+                  <DurationPicker value={commentMinutes} onChange={setDelayOverride}/>
                   <textarea
                     value={draftContent}
                     onChange={(e) => setDraftContent(e.target.value)}
@@ -1395,7 +1570,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                     <button
                       type="button"
                       onClick={saveComment}
-                      disabled={saving || !draftContent.trim()}
+                      disabled={saving || !validDelay || !draftContent.trim()}
                       className="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50"
                     >
                       {saving ? '…' : 'Enregistrer'}
@@ -1455,9 +1630,16 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
         {/* Panneau Commentaires */}
         <aside className="w-80 shrink-0 bg-white border-l border-slate-200 flex flex-col min-h-0">
           <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+            {detail ? <>
+              <button ref={backRef} type="button" onClick={closeDetail}
+                className="rounded px-2 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50">
+                ← Annotations
+              </button>
+              <h3 className="text-sm font-semibold text-slate-800">Détail de l’annotation</h3>
+            </> : <>
             <h3 className="font-semibold text-sm text-slate-800 flex items-center gap-2">
               <FontAwesomeIcon icon={faCommentDots} className="text-blue-600" />
-              Commentaires
+              Annotations
             </h3>
             <div className="flex items-center gap-2">
               {openTopAnnotations.length > 0 && (
@@ -1475,6 +1657,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                 {totalComments}
               </span>
             </div>
+            </>}
           </div>
 
           {/* P6 — le formulaire du commentaire est maintenant flottant EN AVANT-PLAN sur la
@@ -1482,23 +1665,49 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
               dans le panneau latéral. */}
 
           {/* Liste (avec fils de réponse) */}
-          <div className="flex-1 overflow-y-auto p-3 space-y-2">
+          <div ref={panelRef} className="flex-1 overflow-y-auto p-3 space-y-2">
             {totalComments === 0 && (
               <p className="text-xs text-slate-400 text-center py-8">
-                Aucun commentaire sur ce document.
+                Aucune annotation sur ce document.
                 {canAnnotate && ' Utilisez la barre d’outils : commentaire, encre, texte, tampon, signature.'}
               </p>
             )}
-            {topLevelAnnotations.map((a) => {
+            {(detail ? [detail] : topLevelAnnotations).map((a) => {
               const meta = a.decision ? DECISION_META[a.decision] : null;
               const kind = a.kind || 'COMMENTAIRE';
               const isComment = kind === 'COMMENTAIRE';
               const n = numberMap.get(a.id) ?? '';
               const canManage = canManageAnnotation ? canManageAnnotation(a) : false;
               const replies = repliesOf(a.id);
+              const organisation = resolveOrganisation?.(a);
               return (
                 <div key={a.id}>
+                  {detail ? (
+                    <article className="overflow-hidden rounded-xl border border-indigo-200 bg-white text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-indigo-50 p-3">
+                        <strong className="text-indigo-900">{KIND_META[kind]?.label || kind} {n}</strong>
+
+                      </div>
+                      <div className="space-y-3 p-3">
+                        <div>
+                          <p className="break-words font-semibold">{resolveAuthorName(a.auteur)}</p>
+                          <p className="text-xs text-slate-500">{new Date(a.dateCreation).toLocaleString('fr-FR',{dateStyle:'long',timeStyle:'short',timeZone:'Africa/Kinshasa'})} · Kinshasa</p>
+                        </div>
+                        {meta && <span className={`inline-block rounded border px-2 py-1 text-xs ${meta.bg} ${meta.color} ${meta.border}`}>{meta.label}</span>}
+                        {kind==='SIGNATURE' && a.position?.image && <img src={a.position.image} className="max-h-32 max-w-full" alt="Signature"/>}
+                        <p className="whitespace-pre-wrap break-words leading-relaxed">{a.contenu}</p>
+                        <div className="space-y-2 border-t border-slate-200 pt-3 text-xs">
+                          {organisation && <div><p className="text-slate-500">Organisation concernée</p><strong className="break-words">{organisation}</strong></div>}
+                          <AnnotationTimer note={a} clock={clock}/>
+                          {annotationDelay(a) && <p className="font-semibold text-indigo-800">{annotationDelay(a)}</p>}
+                          <p className="break-words text-slate-600">{fileName}</p>
+                          <button type="button" className="font-semibold text-indigo-700 underline" onClick={()=>focusAnnotation(a)}>Voir sur la page {a.page}</button>
+                        </div>
+                      </div>
+                    </article>
+                  ) : (
                   <button
+                    ref={node => { if (node && a.id === lastDetailId.current) lastCard.current = node; }}
                     type="button"
                     onClick={() => focusAnnotation(a)}
                     onMouseEnter={() => setFocusedId(a.id)}
@@ -1528,6 +1737,11 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                         {new Date(a.dateCreation).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}
                       </span>
                     </div>
+                    <AnnotationTimer note={a} clock={clock}/>
+                    {annotationDelay(a) && <p className="mb-1 text-xs font-semibold text-indigo-800">{annotationDelay(a)}</p>}
+                    {organisation && (
+                      <p className="mb-1 break-words text-xs font-semibold leading-snug text-indigo-700">{organisation}</p>
+                    )}
                     {kind === 'SIGNATURE' && a.position?.image ? (
                       <img src={a.position.image} alt="Signature" className="h-9 max-w-[160px] object-contain" />
                     ) : (
@@ -1549,23 +1763,21 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                           {meta.label}
                         </span>
                       )}
-                      {a.statut === 'RESOLU' && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-emerald-700 font-semibold">
-                          ✓ Résolu
-                        </span>
-                      )}
                       {replies.length > 0 && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700">
                           ↳ {replies.length} réponse{replies.length > 1 ? 's' : ''}
                         </span>
                       )}
                     </div>
+                    <span className="mt-2 block text-[11px] font-semibold text-indigo-700">Voir le détail →</span>
                   </button>
+
+                  )}
 
                   {/* Actions (auteur ou DG) */}
                   {canManage && (
                     <div className="flex items-center gap-1.5 px-2 mt-1">
-                      <button
+                      {canAnnotate && <button
                         type="button"
                         onClick={() => {
                           setReplyTo(replyTo === a.id ? null : a.id);
@@ -1574,7 +1786,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                         className="text-[11px] px-2 py-1 rounded-md border border-slate-300 text-slate-600 hover:bg-slate-50 flex items-center gap-1"
                       >
                         <FontAwesomeIcon icon={faReply} className="text-[9px]" /> Répondre
-                      </button>
+                      </button>}
                       <button
                         type="button"
                         onClick={() => toggleStatut(a)}
@@ -1588,7 +1800,7 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                         <FontAwesomeIcon icon={a.statut === 'RESOLU' ? faRotateLeft : faCircleCheck} className="text-[9px]" />
                         {a.statut === 'RESOLU' ? 'Rouvrir' : 'Résolu'}
                       </button>
-                      <button
+                      {!resolutionOnly && <button
                         type="button"
                         onClick={() => (confirmDeleteId === a.id ? removeAnnotation(a) : setConfirmDeleteId(a.id))}
                         disabled={saving}
@@ -1600,8 +1812,8 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                       >
                         <FontAwesomeIcon icon={faTrash} className="text-[9px]" />
                         {confirmDeleteId === a.id ? 'Confirmer ?' : ''}
-                      </button>
-                      {confirmDeleteId === a.id && (
+                      </button>}
+                      {!resolutionOnly && confirmDeleteId === a.id && (
                         <button type="button" onClick={() => setConfirmDeleteId(null)} className="text-[11px] px-1.5 py-1 text-slate-400 hover:text-slate-600">
                           Non
                         </button>
@@ -1641,8 +1853,10 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                       </div>
                     </div>
                   )}
+                  {detail && <h4 className="mt-4 text-xs font-semibold text-slate-600">Réponses ({replies.length})</h4>}
                   {replies.map((r) => {
                     const rKind = r.kind || 'COMMENTAIRE';
+                    const replyOrganisation = resolveOrganisation?.(r);
                     return (
                       <div key={r.id} className="ml-6 mt-1 p-2 bg-white border border-slate-200 rounded-lg">
                         <div className="flex items-center gap-1.5 mb-0.5">
@@ -1652,10 +1866,11 @@ const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                             {new Date(r.dateCreation).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
                           </span>
                         </div>
+                        {replyOrganisation && <p className="mb-1 break-words text-[11px] font-semibold text-indigo-700">{replyOrganisation}</p>}
                         {rKind === 'SIGNATURE' && r.position?.image ? (
                           <img src={r.position.image} alt="Signature" className="h-8 max-w-[140px] object-contain" />
                         ) : (
-                          <p className="text-[11px] text-slate-700">{r.contenu}</p>
+                          <p className="whitespace-pre-wrap break-words text-xs text-slate-700">{r.contenu}</p>
                         )}
                       </div>
                     );

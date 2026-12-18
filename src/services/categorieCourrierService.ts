@@ -652,6 +652,8 @@ class CategorieCourrierService {
       emitSyncEvent({ type: 'finish', operation: 'mapping', progress: 100, message: 'Classement synchronisé' });
     } catch (e) {
       console.warn('[Catégories] saveCategoryMap API échoué (mapping déjà en local):', (e as Error)?.message ?? e);
+      // Toujours clore l'indicateur : sinon « Envoi au serveur… 50 % » reste affiché indéfiniment.
+      emitSyncEvent({ type: 'error', operation: 'mapping', message: 'Classement enregistré sur cet appareil, synchronisation à reprendre' });
     }
   }
 

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {courrierStatusLabel,courrierCycleStatuses,matchesCourrierStatus,canInitiallyOrient} from '../src/utils/courrierStatus.ts';
 test('five business stages are displayed in order',()=>{
- assert.deepEqual(courrierCycleStatuses.map(courrierStatusLabel),['En attente d’orientation','Orienté','En traitement','Traité','Archivé']);
+ assert.deepEqual(courrierCycleStatuses.map(courrierStatusLabel),['En attente d’orientation','Orienté','En traitement','Terminé','Archivé']);
 });
 test('historical orientation codes remain searchable in the oriented stage',()=>{
  for(const status of ['ASSIGNE','ORIENTE_DG','ORIENTE_DIRECTEUR']){assert.equal(courrierStatusLabel(status),'Orienté');assert.equal(matchesCourrierStatus(status,'ASSIGNE'),true);}

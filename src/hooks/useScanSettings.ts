@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_SCAN_SETTINGS, type ScanSettings } from '../services/scannerService';
 import { userSettingsService } from '../services/userSettingsService';
 import { mergeScanSettings } from '../utils/scanSettings';
+import { syncSharedSettings } from '../services/scannerSharedSettingsService';
 
 
 /**
  * Réglages de numérisation de l'utilisateur, partagés avec Paramètres › Gestion des scanners :
- * chargés à l'ouverture de la page, enregistrés à chaque modification.
+ * chargés à l'ouverture de la page (après le paramétrage de l'administration), enregistrés à chaque modification.
  */
 export function useScanSettings(): [ScanSettings, (next: Partial<ScanSettings>) => Promise<void>] {
   const [settings, setSettings] = useState<ScanSettings>(DEFAULT_SCAN_SETTINGS);
@@ -15,7 +16,11 @@ export function useScanSettings(): [ScanSettings, (next: Partial<ScanSettings>) 
 
   useEffect(() => {
     let active = true;
-    userSettingsService.getSettings<Partial<ScanSettings>>('scan_settings', DEFAULT_SCAN_SETTINGS)
+    // Paramétrage de l'administration (enregistré en base) récupéré d'abord : le formulaire
+    // numérise avec les réglages publiés (vitre/bac, résolution…), pas avec d'anciens réglages locaux.
+    syncSharedSettings()
+      .catch(() => null)
+      .then(() => userSettingsService.getSettings<Partial<ScanSettings>>('scan_settings', DEFAULT_SCAN_SETTINGS))
       .then(saved => {
         // Une modification faite pendant le chargement l'emporte sur les réglages enregistrés.
         if (!active || touched.current) return;
