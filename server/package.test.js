@@ -30,3 +30,15 @@ test('scripts PowerShell sans apostrophes ni guillemets typographiques', () => {
     lines.forEach((line, i) => assert.ok(!/[‘’“”]/.test(line), `${f}:${i + 1} contient un guillemet typographique`));
   }
 });
+
+test('scripts PowerShell : pas de guillemets doubles passés à un programme externe', () => {
+  // Windows PowerShell 5.1 retire les « " » des arguments d'un programme externe :
+  // node -p 'split(".")' devient split(.) → erreur de syntaxe, puis « expression Null ».
+  for (const f of PLATFORM_FILES.windows.filter(name => name.endsWith('.ps1'))) {
+    const lines = readFileSync(new URL(f, import.meta.url), 'utf8').split('\n');
+    lines.forEach((line, i) => {
+      if (/^\s*#/.test(line)) return;
+      assert.ok(!/&\s+[^|;]*'[^'\n]*"[^'\n]*'/.test(line), `${f}:${i + 1} passe des guillemets doubles à un programme externe`);
+    });
+  }
+});
