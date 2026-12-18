@@ -1,5 +1,4 @@
 // Service pour la détection et la gestion des scanners réseau
-import { macScannerService } from './macScannerService';
 
 /** Format de sortie du scan */
 export type ScanFormat = 'PDF' | 'JPEG' | 'PNG' | 'TIFF';
@@ -66,6 +65,10 @@ export interface Scanner {
   twainDeviceId?: string;
   instanceId?: string;
   isCanon?: boolean;
+  /** Scanner réseau AirScan / eSCL détecté automatiquement par l'agent : numérisation sans pilote. */
+  protocol?: 'escl';
+  escl?: { base: string };
+  discoveredBy?: string[];
   capabilities: {
     color: boolean;
     duplex: boolean;
@@ -105,13 +108,18 @@ const getScannerApiBaseUrl = (): string => {
 
 /** Vérifie si le serveur de scan (backend) répond. */
 export async function checkScannerBackendHealth(): Promise<boolean> {
-  try {
-    const base = getScannerApiBaseUrl();
-    const res = await fetch(`${base}/api/health`, { method: 'GET', signal: AbortSignal.timeout(5000) });
-    return res.ok;
-  } catch {
-    return false;
+  const base = getScannerApiBaseUrl();
+  // Après une longue inactivité, macOS peut mettre quelques secondes à réveiller l'agent :
+  // une seconde tentative, plus patiente, évite de le déclarer absent à tort.
+  for (const timeoutMs of [5000, 12000]) {
+    try {
+      const res = await fetch(`${base}/api/health`, { method: 'GET', signal: AbortSignal.timeout(timeoutMs) });
+      if (res.ok) return true;
+    } catch {
+      // nouvelle tentative
+    }
   }
+  return false;
 }
 
 /** Config du serveur de scan : plateforme (macOS/Windows/Linux) et méthode de détection recommandée. */
@@ -256,7 +264,8 @@ class ScannerService {
         }
       }
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000); // Timeout porté à 15s (détection WIA/TWAIN)
+      // WIA/TWAIN + recherche réseau (mDNS, WS-Discovery, puis sondage eSCL du sous-réseau si rien n'est annoncé).
+      const timeoutId = setTimeout(() => controller.abort(), 45000);
       const url = new URL(`${getScannerApiBaseUrl()}/api/scanners/detect`);
       if (prefer === true) {
         url.searchParams.set('prefer_system_driver', '1');
@@ -278,32 +287,9 @@ class ScannerService {
         throw new Error(`Erreur HTTP: ${response.status}`);
       }
 
+      // Sur macOS, l'agent cherche déjà SANE, USB et AirScan dans cet appel : un second appel
+      // (ancienne détection « Mac ») doublait la durée et créait des doublons SANE (identifiants horodatés).
       const detectedScanners: Scanner[] = await response.json();
-
-      // Sur macOS, compléter avec la détection ICA/SANE locale
-      if (navigator.platform.includes('Mac') || navigator.userAgent.includes('Mac')) {
-        try {
-          const macScanners = await macScannerService.listScanners();
-          const adaptedScanners: Scanner[] = macScanners.map(s => ({
-            id: s.id,
-            name: s.name,
-            type: s.type === 'ica' ? 'local' : (s.type === 'sane' ? 'vendor-driver' : 'network'),
-            manufacturer: s.manufacturer || 'Unknown',
-            model: s.model || 'Unknown',
-            ipAddress: undefined,
-            status: s.status,
-            capabilities: {
-              color: s.capabilities.color,
-              duplex: s.capabilities.duplex,
-              resolution: s.capabilities.resolutions,
-              formats: s.capabilities.formats as any
-            }
-          }));
-          detectedScanners.push(...adaptedScanners);
-        } catch (macError) {
-          console.warn('Détection Mac échouée:', macError);
-        }
-      }
 
       // Fusionner avec les scanners déjà sauvegardés (évite la disparition après navigation)
       const saved = this.getSavedScanners();
@@ -517,7 +503,7 @@ class ScannerService {
     const backendOk = await checkScannerBackendHealth();
     if (!backendOk) {
       throw new Error(
-        'Le serveur de scan ne répond pas. Démarrez-le (dossier server : node server.js, port 3001) puis vérifiez l\'URL dans Paramètres > Gestion des scanners.'
+        'L\'agent de numérisation ne répond pas sur cet ordinateur. Installez-le depuis Paramètres > Gestion des scanners (bouton « Télécharger l\'agent »), puis réessayez.'
       );
     }
 
@@ -528,7 +514,8 @@ class ScannerService {
       const looksCanon = (scanner.manufacturer?.toLowerCase().includes('canon') ||
                           scanner.name?.toLowerCase().includes('canon') ||
                           scanner.model?.toLowerCase().includes('canon')) ?? false;
-      const effectiveType = (scanner.type === 'network' && looksCanon) ? 'vendor-driver' : (scanner.type || 'vendor-driver');
+      // Un scanner AirScan (eSCL) se numérise sans pilote : ne pas le rediriger vers WIA.
+      const effectiveType = (scanner.type === 'network' && looksCanon && scanner.protocol !== 'escl') ? 'vendor-driver' : (scanner.type || 'vendor-driver');
 
       const response = await fetch(`${getScannerApiBaseUrl()}/api/scanners/${scannerId}/scan`, {
         method: 'POST',
