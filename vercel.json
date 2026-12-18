@@ -22,7 +22,32 @@
           "value": "1; mode=block"
         }
       ]
+    },
+    {
+      "source": "/downloads/Installer-ARMP-Mac.command",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"Installer-ARMP-Mac.command\""
+        }
+      ]
+    },
+    {
+      "source": "/downloads/Installer-ARMP-Windows.cmd",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"Installer-ARMP-Windows.cmd\""
+        }
+      ]
     }
   ]
 }
-

@@ -31,3 +31,4 @@ for PLATFORM in windows mac; do
 done
 
 (cd "$ROOT/server" && node --input-type=module -e "import { manifest } from './package-files.js'; process.stdout.write(JSON.stringify(manifest(), null, 2) + '\n')") > "$OUT/$NAME.json"
+node "$ROOT/scripts/scanner-installers.mjs"

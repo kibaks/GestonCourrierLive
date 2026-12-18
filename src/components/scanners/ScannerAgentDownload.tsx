@@ -4,8 +4,8 @@ import { faDownload } from '@fortawesome/free-solid-svg-icons';
 
 /** Un paquet par système : chacun ne contient que son installateur. */
 const SCANNER_AGENT_PACKAGES = {
-  windows: '/downloads/agent-numerisation-armp-windows.zip',
-  mac: '/downloads/agent-numerisation-armp-mac.zip',
+  windows: '/downloads/Installer-ARMP-Windows.cmd',
+  mac: '/downloads/Installer-ARMP-Mac.command',
 } as const;
 
 type Platform = 'windows' | 'mac' | 'other';
@@ -20,18 +20,15 @@ const STEPS: Record<Exclude<Platform, 'other'>, { label: string; steps: React.Re
   windows: {
     label: 'Windows',
     steps: [
-      <>Décompressez le fichier téléchargé (clic droit › Extraire tout).</>,
-      <>Double-cliquez sur <strong>Installer (Windows).cmd</strong>. Si Windows affiche « Windows a protégé votre ordinateur » : <em>Informations complémentaires</em> › <em>Exécuter quand même</em>.</>,
-      <>Si le pare-feu le demande, autorisez Node.js sur les <strong>réseaux privés</strong>.</>,
+      <>Ouvrez <strong>Installer-ARMP-Windows.cmd</strong> dans vos téléchargements.</>,
+      <>Suivez les indications de l’installateur. Si votre poste bloque le fichier, contactez le service informatique.</>,
     ],
   },
   mac: {
     label: 'Mac',
     steps: [
-      <>Double-cliquez sur le fichier téléchargé pour le décompresser (dossier <strong>Téléchargements</strong>).</>,
-      <>Ouvrez le <strong>Terminal</strong> (Applications › Utilitaires), tapez <code className="px-1 bg-gray-100 rounded">bash</code> suivi d’un espace, glissez <strong>Installer (Mac).command</strong> dans la fenêtre, puis appuyez sur Entrée. Cette méthode fonctionne sur toutes les versions de macOS.</>,
-      <>Autre possibilité, double-cliquer sur <strong>Installer (Mac).command</strong>. Si macOS le bloque : sur macOS 15 ou plus récent, ouvrez <em>Réglages Système › Confidentialité et sécurité</em> et cliquez sur <em>Ouvrir quand même</em> ; sur les versions plus anciennes, faites clic droit › <em>Ouvrir</em> › <em>Ouvrir</em>.</>,
-      <>Si macOS demande d’autoriser « node » sur le <strong>réseau local</strong>, acceptez.</>,
+      <>Ouvrez le Terminal, saisissez <code>bash</code> suivi d’un espace, puis glissez <strong>Installer-ARMP-Mac.command</strong> dans la fenêtre et appuyez sur Entrée.</>,
+      <>Suivez les indications de l’installateur. Si le fichier est bloqué, contactez le service informatique.</>,
     ],
   },
 };
@@ -58,14 +55,14 @@ export default function ScannerAgentDownload({ compact = false }: { compact?: bo
           <a
             key={key}
             href={SCANNER_AGENT_PACKAGES[key]}
-            download={`agent-numerisation-armp-${key}.zip`}
+            download={SCANNER_AGENT_PACKAGES[key].split('/').pop()}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
           >
             <FontAwesomeIcon icon={faDownload} aria-hidden="true" />
-            Télécharger pour {STEPS[key].label}
+            Télécharger l’installateur {STEPS[key].label}
           </a>
         ))}
-        <span className="text-xs text-gray-500">Fichier .zip léger</span>
+        <span className="text-xs text-gray-500">Extraction automatique · Connexion Internet requise</span>
       </div>
       {shown.map(key => (
         <div key={key} className="mt-3">
