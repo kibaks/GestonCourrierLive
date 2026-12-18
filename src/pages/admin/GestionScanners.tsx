@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { scannerService, Scanner, checkScannerBackendHealth, getScannerServerConfig, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanType, type ScanSource, type ScanOrientation, type ScanPageSize, type ScanImageScaleMode, type ScannerDetectionApproach } from '../../services/scannerService';
 import { userSettingsService } from '../../services/userSettingsService';
@@ -68,14 +68,14 @@ const GestionScanners: React.FC = () => {
   const [publishing, setPublishing] = useState(false);
   const [publishMessage, setPublishMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const handlePublishForAllPostes = async () => {
+  const publishForAllPostes = async (overrides: Partial<{ scanSettings: ScanSettings; defaultScannerId: string }> = {}) => {
     setPublishing(true);
     setPublishMessage(null);
     try {
       const saved = await publishSharedSettings({
         scanners,
-        defaultScannerId: defaultScannerId || undefined,
-        scanSettings,
+        defaultScannerId: (overrides.defaultScannerId ?? defaultScannerId) || undefined,
+        scanSettings: overrides.scanSettings ?? scanSettings,
         detectionApproach,
         preferSystemDriver,
       });
@@ -178,6 +178,30 @@ const GestionScanners: React.FC = () => {
       setLoading(false);
     }
   };
+
+  // Administration : tout paramétrage modifié (réglages de numérisation, vitre/bac, méthode de
+  // détection, scanneur par défaut, scanneurs ajoutés, modifiés ou supprimés) est publié
+  // automatiquement à tous les postes. Un simple changement de statut ne republie pas.
+  const publishSignature = JSON.stringify({
+    scanners: scanners.map(s => [s.id, s.name, s.ipAddress ?? '', s.escl?.base ?? '']),
+    defaultScannerId,
+    scanSettings,
+    detectionApproach,
+    preferSystemDriver,
+  });
+  const publishedSignature = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isAdmin || loading) return;
+    if (publishedSignature.current === null) { publishedSignature.current = publishSignature; return; }
+    if (publishedSignature.current === publishSignature) return;
+    const timer = setTimeout(() => {
+      publishedSignature.current = publishSignature;
+      void publishForAllPostes();
+    }, 1500);
+    return () => clearTimeout(timer);
+    // publishForAllPostes lit l'état courant : la signature suffit à déclencher la publication.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, loading, publishSignature]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -609,8 +633,9 @@ const GestionScanners: React.FC = () => {
         <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl">
           <h3 className="text-sm font-semibold text-indigo-900">Paramétrage commun à tous les postes</h3>
           <p className="text-xs text-indigo-800 mt-1">
-            Les scanneurs ci-dessous, le scanneur par défaut et les réglages de numérisation de cette page sont repris
-            automatiquement par chaque poste : son agent de numérisation vérifie directement ces scanneurs.
+            Tous les paramétrages de cette page (scanneurs, scanneur par défaut, réglages de numérisation comme
+            vitre ou bac, méthode de détection) sont publiés automatiquement à chaque modification et repris par
+            chaque poste : son agent de numérisation vérifie directement ces scanneurs.
           </p>
           <div className="mt-3 flex flex-wrap items-end gap-3">
             <label className="text-xs font-medium text-indigo-900">
@@ -626,12 +651,12 @@ const GestionScanners: React.FC = () => {
             </label>
             <button
               type="button"
-              onClick={handlePublishForAllPostes}
+              onClick={() => publishForAllPostes()}
               disabled={publishing}
               className="px-4 py-2 rounded-lg bg-indigo-700 text-white text-sm font-medium hover:bg-indigo-800 disabled:opacity-60 flex items-center gap-2"
             >
               <FontAwesomeIcon icon={publishing ? faSpinner : faSave} className={publishing ? 'animate-spin' : ''} />
-              Appliquer à tous les postes
+              Republier maintenant
             </button>
           </div>
           {publishMessage && (
