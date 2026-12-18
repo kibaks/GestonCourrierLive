@@ -47,6 +47,7 @@ import { taskCompletionService } from '../services/taskCompletionService';
 import { realTimeTaskSyncService } from '../services/realTimeTaskSyncService';
 import { scannerService, checkScannerBackendHealth, Scanner, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanSource, type ScanOrientation, type ScanPageSize } from '../services/scannerService';
 import { userSettingsService } from '../services/userSettingsService';
+import ScannerAgentDownload from '../components/scanners/ScannerAgentDownload';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 // Worker PDF.js : servi depuis public/ pour éviter "Failed to fetch dynamically imported module" avec Vite
 const PDF_WORKER_SRC = '/pdf.worker.min.mjs';
@@ -6920,11 +6921,11 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
   const handleScanInModal = async () => {
     setScanModalError(null);
     if (scanBackendStatus === 'error') {
-      setScanModalError('Le serveur de scan ne répond pas. Démarrez-le (répertoire server, node server.js, port 3001) puis fermez et rouvrez ce modal.');
+      setScanModalError('L’agent de numérisation ne répond pas sur cet ordinateur. Installez-le avec le lien de téléchargement ci-dessus, puis fermez et rouvrez cette fenêtre.');
       return;
     }
     if (scanners.length === 0) {
-      setScanModalError('Aucun scanner détecté. Allez dans Paramètres > Gestion des scanners, démarrez le serveur de scan (port 3001) puis rafraîchissez la liste.');
+      setScanModalError('Aucun scanner détecté. Vérifiez que le scanner est allumé et sur le même réseau, puis fermez et rouvrez cette fenêtre (ou Paramètres › Scanners › Rafraîchir).');
       return;
     }
     const scannerId = selectedScanner || scanners[0]?.id;
@@ -12143,6 +12144,19 @@ const getAppropriateDirector = (user: Utilisateur | null) => {
                       </div>
                     </div>
                   </div>
+
+                  {/* Agent absent sur ce poste : lien de téléchargement adapté au système (Windows ou Mac). */}
+                  {scanBackendStatus === 'error' && (
+                    <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
+                      <p className="text-sm font-medium text-amber-900">
+                        L’agent de numérisation n’est pas installé ou ne répond pas sur cet ordinateur.
+                      </p>
+                      <p className="text-xs text-amber-800 mt-1">
+                        Téléchargez-le et installez-le, puis fermez et rouvrez cette fenêtre.
+                      </p>
+                      <ScannerAgentDownload compact />
+                    </div>
+                  )}
 
                   {/* Carte Paramètres de scan */}
                   <div className="bg-white/50 backdrop-blur-sm rounded-2xl border border-slate-200/50 shadow-lg overflow-hidden">
