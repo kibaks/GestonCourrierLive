@@ -1,3 +1,4 @@
+import { compatDirectUrl } from '../utils/dispatchServiceUrl';
 import {annotationsForContext} from '../utils/annotationScope';
 import {apiValidationError} from '../utils/apiValidationError';
 import { createSessionFetch } from './sessionFetch';
@@ -92,12 +93,7 @@ const buildHeaders = (): HeadersInit => {
   return headers;
 };
 
-// ————— (M5) Rafraîchissement silencieux du token expiré —————
-// Le JWT expire au bout de 60 min. Avant ce fix, toute requête avec un token
-// expiré renvoyait 401 et forçait la reconnexion de l'utilisateur. L'API
-// (fix backend 24/08/2026) accepte le refresh d'un token expiré depuis moins
-// de 24 heures : on appelle /api/auth/refresh avec l'ancien token et on stocke
-// le nouveau (clé laravel_token, relue automatiquement par buildHeaders()).
+// En recette, le renouvellement doit intervenir avant l’expiration du jeton.
 let refreshInFlight: Promise<string | null> | null = null;
 
 export const refreshAuthToken = async (): Promise<string | null> => {
@@ -135,6 +131,26 @@ export const refreshAuthToken = async (): Promise<string | null> => {
 
   return refreshInFlight;
 };
+
+// L’expiration lue localement sert uniquement à planifier le renouvellement.
+// L’API vérifie toujours la signature et les droits.
+export async function renewAnnotationSession(): Promise<void> {
+  const current = getAuthToken();
+  if (!current) return;
+  try {
+    const payload = current.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const remaining = JSON.parse(atob(payload)).exp * 1000 - Date.now();
+    if (remaining > 0 && remaining <= 5 * 60_000) await refreshAuthToken();
+  } catch {
+    // Un jeton illisible sera refusé par l’API.
+  }
+}
+
+/** Catégories : en recette, servies par le service compagnon (l'API du 9 déc. refuse leur création). */
+function folderEndpoint(base: string, path: string, method: string): string {
+  const env = (import.meta as { env?: Record<string, string> }).env?.VITE_DISPATCH_URL;
+  return compatDirectUrl(base, path, method, env) ?? `${base}/api/${path}`;
+}
 
 export const apiFetch = createSessionFetch({
   baseUrl: getBaseUrl,
@@ -610,7 +626,7 @@ class LaravelApiService {
   async getCourrierFiles(courrierId: string): Promise<any[]> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée (VITE_LARAVEL_API_URL)');
     
-    const url = `${this.baseUrl}/api/courriers/${encodeURIComponent(courrierId)}/fichiers`;
+    const url = folderEndpoint(this.baseUrl, `courriers/${encodeURIComponent(courrierId)}/fichiers`, 'GET');
     const res = await apiFetch(url, { headers: buildHeaders() });
     if (!res.ok) {
       const text = await res.text();
@@ -626,7 +642,7 @@ class LaravelApiService {
     if (!this.baseUrl) return [];
     const cacheKey = `GET:fichiers:${courrierId}`;
     return this.cached(cacheKey, 15000, async () => {
-      const url = `${this.baseUrl}/api/courriers/${encodeURIComponent(courrierId)}/fichiers`;
+      const url = folderEndpoint(this.baseUrl, `courriers/${encodeURIComponent(courrierId)}/fichiers`, 'GET');
       const res = await apiFetch(url, { method: 'GET', headers: buildHeaders() });
       if (!res.ok) {
         const text = await res.text();
@@ -722,7 +738,7 @@ class LaravelApiService {
     options?: { parentId?: string; estAccuseReception?: boolean; creePar?: string }
   ): Promise<CategorieFichier> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée (VITE_LARAVEL_API_URL). Démarrez l\'API et définissez l\'URL dans .env.');
-    const url = `${this.baseUrl}/api/courriers/${encodeURIComponent(courrierId)}/fichiers`;
+    const url = folderEndpoint(this.baseUrl, `courriers/${encodeURIComponent(courrierId)}/fichiers`, 'POST');
 
     const base64 = await this.fileToBase64(file);
     const body: Record<string, unknown> = {
@@ -776,7 +792,7 @@ class LaravelApiService {
     options?: { parentId?: string; creePar?: string }
   ): Promise<CategorieFichier> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée (VITE_LARAVEL_API_URL)');
-    const url = `${this.baseUrl}/api/courriers/${encodeURIComponent(courrierId)}/fichiers`;
+    const url = folderEndpoint(this.baseUrl, `courriers/${encodeURIComponent(courrierId)}/fichiers`, 'POST');
     const res = await apiFetch(url, {
       method: 'POST',
       headers: buildHeaders(),
@@ -811,7 +827,7 @@ class LaravelApiService {
   /** URL de téléchargement d'un fichier (API Laravel) */
   getFichierDownloadUrl(id: string): string {
     if (!this.baseUrl) return '';
-    return `${this.baseUrl}/api/fichiers/${encodeURIComponent(id)}/download`;
+    return folderEndpoint(this.baseUrl, `fichiers/${encodeURIComponent(id)}/download`, 'GET');
   }
 
   /** Récupérer le fichier en blob (avec auth) pour affichage ou téléchargement côté client */
@@ -929,7 +945,7 @@ class LaravelApiService {
     if (!this.baseUrl) return [];
     const cacheKey = `GET:folders:${userId}`;
     return this.cached(cacheKey, 30000, async () => {
-      const url = `${this.baseUrl}/api/folders?user_id=${encodeURIComponent(userId)}`;
+      const url = `${folderEndpoint(this.baseUrl, 'folders', 'GET')}?user_id=${encodeURIComponent(userId)}`;
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 90000); // Timeout 90s
       try {
@@ -953,7 +969,7 @@ class LaravelApiService {
   /** POST /api/folders */
   async createFolder(body: { name: string; parentId?: string | null; color?: string | null; visibility?: 'dg' | 'direction' | 'service' | 'private' }): Promise<{ id: string; name: string; parentId?: string | null; createdAt: string; updatedAt: string; userId?: string; color?: string | null; visibility?: string; direction?: string | null; service?: string | null }> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée');
-    const url = `${this.baseUrl}/api/folders`;
+    const url = folderEndpoint(this.baseUrl, 'folders', 'POST');
     const res = await apiFetch(url, {
       method: 'POST',
       headers: buildHeaders(),
@@ -972,7 +988,7 @@ class LaravelApiService {
   /** PUT /api/folders/:id */
   async updateFolder(id: string, body: { name?: string; parentId?: string | null; color?: string | null; visibility?: 'dg' | 'direction' | 'service' | 'private' }): Promise<void> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée');
-    const url = `${this.baseUrl}/api/folders/${encodeURIComponent(id)}`;
+    const url = folderEndpoint(this.baseUrl, `folders/${encodeURIComponent(id)}`, 'PUT');
     const res = await apiFetch(url, {
       method: 'PUT',
       headers: buildHeaders(),
@@ -989,7 +1005,7 @@ class LaravelApiService {
   /** DELETE /api/folders (body: { ids: string[] }) */
   async deleteFolders(ids: string[]): Promise<void> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée');
-    const url = `${this.baseUrl}/api/folders`;
+    const url = folderEndpoint(this.baseUrl, 'folders', 'DELETE');
     const res = await apiFetch(url, {
       method: 'DELETE',
       headers: buildHeaders(),
@@ -1008,7 +1024,7 @@ class LaravelApiService {
     if (!this.baseUrl) return {};
     const cacheKey = 'GET:folder-map';
     return this.cached(cacheKey, 30000, async () => {
-      const url = `${this.baseUrl}/api/folder-map`;
+      const url = folderEndpoint(this.baseUrl, 'folder-map', 'GET');
       console.log('[Catégories] getFolderMap START:', url);
       const startTime = Date.now();
       const controller = new AbortController();
@@ -1050,7 +1066,7 @@ class LaravelApiService {
   /** PUT /api/folder-map (body: { map: Record<string, string | null> }) */
   async saveFolderMap(userId: string, map: Record<string, string | null>): Promise<void> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée');
-    const url = `${this.baseUrl}/api/folder-map`;
+    const url = folderEndpoint(this.baseUrl, 'folder-map', 'PUT');
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 30000); // Timeout 30s
     try {
@@ -1118,29 +1134,13 @@ class LaravelApiService {
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ email, password }),
     });
+    if (res.status === 429 || res.status === 503) {
+      const error = await res.json().catch(()=>null);
+      throw new Error(error?.message || 'Connexion momentanément indisponible.');
+    }
     if (!res.ok) return null;
     const data = await res.json();
     if (data?.twoFactorRequired && data?.challenge) throw Object.assign(new Error('Code de sécurité requis.'), { challenge: data.challenge });
-    const token = data?.token;
-    return typeof token === 'string' ? token : null;
-  }
-
-  /**
-   * Obtenir un JWT Laravel à partir de l'email (après connexion Firebase/Firestore).
-   * Utilise POST /api/auth/token-by-email avec le secret partagé (VITE_LARAVEL_SYNC_SECRET).
-   */
-  async getTokenByEmail(email: string): Promise<string | null> {
-    if (!this.baseUrl) return null;
-    const syncSecret = import.meta.env.VITE_LARAVEL_SYNC_SECRET;
-    if (!syncSecret || String(syncSecret).trim() === '') return null;
-    const url = `${this.baseUrl}/api/auth/token-by-email`;
-    const res = await apiFetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ email, sync_secret: syncSecret }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
     const token = data?.token;
     return typeof token === 'string' ? token : null;
   }
@@ -1404,14 +1404,17 @@ class LaravelApiService {
   /** P1 — Mettre à jour une annotation (auteur ou DG). */
   async updateAnnotation(id: string, body: { contenu?: string; statut?: 'OUVERT' | 'RESOLU'; decision?: 'FAVORABLE' | 'A_REVOIR' | 'INFO' | null; workflowEtapeId?: string | null }): Promise<Annotation> {
     if (!this.baseUrl) throw new Error('API Laravel non configurée');
+    await renewAnnotationSession();
     const res = await apiFetch(`${this.baseUrl}/api/annotations/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: buildHeaders(),
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`API update annotation: ${res.status} - ${text}`);
+      if (res.status === 401) throw new Error('Session expirée. Reconnectez-vous puis réessayez.');
+      if (res.status === 403) throw new Error('Vous ne pouvez plus modifier cette annotation au statut actuel du courrier.');
+      if (res.status === 404) throw new Error('Cette annotation est introuvable. Actualisez le document.');
+      throw new Error('La modification de l’annotation n’a pas été enregistrée. Réessayez.');
     }
     const data = await res.json();
     return parseAnnotationFromApi(data?.data ?? data);
@@ -1756,7 +1759,6 @@ class LaravelApiService {
         safety += 1;
         continue;
       }
-
       break;
     }
 
@@ -2027,7 +2029,7 @@ class LaravelApiService {
   async getEntiteTypesLabels(): Promise<EntiteTypeDefinition[]> {
     if (!this.baseUrl) return [];
     try {
-      const res = await apiFetch(`${this.baseUrl}/api/entite-types/labels`, { method: 'GET', headers: buildHeaders(), cache: 'no-store' });
+      const res = await apiFetch(folderEndpoint(this.baseUrl, 'entite-types/labels', 'GET'), { method: 'GET', headers: buildHeaders(), cache: 'no-store' });
       if (!res.ok) return [];
       const data = await res.json();
       const list = Array.isArray(data?.data) ? data.data : [];
@@ -2041,7 +2043,7 @@ class LaravelApiService {
   async getEntiteTypes(): Promise<EntiteTypeDefinition[]> {
     if (!this.baseUrl) return [];
     try {
-      const res = await apiFetch(`${this.baseUrl}/api/entite-types`, { method: 'GET', headers: buildHeaders(), cache: 'no-store' });
+      const res = await apiFetch(folderEndpoint(this.baseUrl, 'entite-types', 'GET'), { method: 'GET', headers: buildHeaders(), cache: 'no-store' });
       if (!res.ok) return [];
       const data = await res.json();
       const list = Array.isArray(data?.data) ? data.data : [];
@@ -2245,6 +2247,7 @@ function parseRappelFromApi(raw: Record<string, unknown>): Rappel {
 const ROLES_NORM: Record<string, string> = {
   SUPER_ADMIN: 'SUPER_ADMIN',
   SECRETAIRE: 'SECRETAIRE',
+  COORDONNATEUR: 'COORDONNATEUR',
   DIRECTEUR_GENERAL: 'DIRECTEUR_GENERAL',
   DIRECTEUR: 'DIRECTEUR',
   CHEF_DIVISION: 'CHEF_DIVISION',

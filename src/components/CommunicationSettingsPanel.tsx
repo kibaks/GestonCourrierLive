@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Communications, profileRequest } from '../services/profileService';
+import { DELIVERY_STATUS, channelStatus, deliveryEvent, summarizeDeliveries } from '../utils/notificationChannels';
+import './notification-preferences.css';
 
 export default function CommunicationSettingsPanel() {
   const [settings, setSettings] = useState<Communications | null>(null);
@@ -8,6 +10,8 @@ export default function CommunicationSettingsPanel() {
   const [busy, setBusy] = useState(false);
   const [deliveries, setDeliveries] = useState<Array<{id:string;channel:string;status:string;title?:string;error?:string;created_at:string}>>([]);
   const [deliveryError, setDeliveryError] = useState('');
+  const [channelFilter, setChannelFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const loadDeliveries = () => profileRequest<typeof deliveries>('communications/deliveries').then(value => {setDeliveries(value);setDeliveryError('');}).catch(() => setDeliveryError('Le journal ne peut pas être chargé.'));
   useEffect(() => { void loadDeliveries(); }, []);
   useEffect(() => {
@@ -29,6 +33,13 @@ export default function CommunicationSettingsPanel() {
   return <section className="rounded-2xl border border-surface-200 bg-white p-5 sm:p-8 shadow-card">
     <h2 className="text-xl font-bold text-surface-900">Messagerie de l’organisation</h2>
     <p className="mt-2 text-sm text-surface-500">Administration · E-mail professionnel, SMS Twilio et WhatsApp Business Meta.</p>
+    {settings && (() => { const counts = summarizeDeliveries(deliveries); return <div className="channel-status" aria-label="État des canaux">
+      {([['email', 'E-mail'], ['whatsapp', 'WhatsApp'], ['sms', 'SMS']] as const).map(([key, label]) => { const st = channelStatus(key, settings); const c = counts[key]; return <div key={key}>
+        <strong>{label}<span className={`channel-pill is-${st.tone}`}>{st.label}</span></strong>
+        <p>{st.detail}</p>
+        {c && <p className="channel-counts">Journal : {c.sent} transmis · {c.skipped} non envoyés{c.failed ? ` · ${c.failed} échecs` : ''}</p>}
+      </div>; })}
+    </div>; })()}
     {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-red-700 whitespace-pre-line">{error}</p>}
     {success && <p role="status" className="mt-4 rounded-xl bg-green-50 p-3 text-green-800">{success}</p>}
     {!settings ? <p className="mt-5">{error ? 'Impossible de charger les réglages.' : 'Chargement des réglages…'}</p> : <form onSubmit={save} className="mt-6 space-y-6">
@@ -88,6 +99,9 @@ export default function CommunicationSettingsPanel() {
       </fieldset>
       <button disabled={busy} className="rounded-xl bg-primary-600 px-5 py-3 font-semibold text-white hover:bg-primary-700 disabled:opacity-50">{busy ? 'Enregistrement…' : 'Enregistrer la messagerie'}</button>
     </form>}
-    <div className="mt-8 border-t border-slate-100 pt-6"><div className="flex items-center justify-between gap-3"><h3 className="font-bold text-slate-900">Journal des communications</h3><button type="button" className="text-sm font-semibold text-blue-700 min-h-11" onClick={() => void loadDeliveries()}>Actualiser</button></div><p className="mt-2 text-xs text-slate-500">50 derniers envois. « Transmis » indique une acceptation par le service d’envoi, pas une preuve de réception.</p>{deliveryError && <p role="alert" className="mt-3 text-sm text-red-700">{deliveryError}</p>}{deliveries.length ? <div className="mt-4 overflow-x-auto"><table className="workspace-table"><caption className="sr-only">Journal des communications</caption><thead><tr><th>Date</th><th>Notification</th><th>Canal</th><th>État</th></tr></thead><tbody>{deliveries.map(row => <tr key={row.id}><td>{new Date(row.created_at).toLocaleString('fr-CD')}</td><td>{row.title || 'Notification supprimée'}{row.error && <p className="mt-1 text-xs text-red-700">{row.error}</p>}</td><td>{row.channel}</td><td>{({queued:'En attente',sending:'En cours · à vérifier si prolongé',sent:'Transmis',skipped:'Non envoyé · préférences ou configuration',failed:'Échec · vérifier avant reprise'} as Record<string,string>)[row.status] || row.status}</td></tr>)}</tbody></table></div> : <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-500">Aucun envoi enregistré pour le moment.</p>}</div>
+    <div className="mt-8 border-t border-slate-100 pt-6"><div className="flex items-center justify-between gap-3"><h3 className="font-bold text-slate-900">Journal des communications</h3><button type="button" className="text-sm font-semibold text-blue-700 min-h-11" onClick={() => void loadDeliveries()}>Actualiser</button></div><p className="mt-2 text-xs text-slate-500">50 derniers envois. « Transmis » indique une acceptation par le service d’envoi, pas une preuve de réception.</p>{deliveryError && <p role="alert" className="mt-3 text-sm text-red-700">{deliveryError}</p>}{deliveries.length ? <><div className="delivery-filters">
+        <label className="sr-only" htmlFor="delivery-channel">Canal</label><select id="delivery-channel" value={channelFilter} onChange={e => setChannelFilter(e.target.value)}><option value="">Tous les canaux</option><option value="email">E-mail</option><option value="whatsapp">WhatsApp</option><option value="sms">SMS</option></select>
+        <label className="sr-only" htmlFor="delivery-status">État</label><select id="delivery-status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}><option value="">Tous les états</option>{Object.entries(DELIVERY_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
+      </div><div className="mt-3 overflow-x-auto"><table className="workspace-table"><caption className="sr-only">Journal des communications</caption><thead><tr><th>Date</th><th>Événement</th><th>Notification</th><th>Canal</th><th>État</th></tr></thead><tbody>{deliveries.filter(row => (!channelFilter || row.channel === channelFilter) && (!statusFilter || row.status === statusFilter)).map(row => { const st = DELIVERY_STATUS[row.status]; return <tr key={row.id}><td>{new Date(row.created_at).toLocaleString('fr-CD', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</td><td>{deliveryEvent(row.title)}</td><td>{row.title || 'Notification supprimée'}{row.error && <p className="mt-1 text-xs text-red-700">{row.error}</p>}</td><td>{({ email: 'E-mail', whatsapp: 'WhatsApp', sms: 'SMS' } as Record<string, string>)[row.channel] || row.channel}</td><td><span className={`channel-pill is-${st?.tone || 'muted'}`} title={row.status === 'skipped' ? 'Canal désactivé, préférence du destinataire ou numéro non vérifié' : undefined}>{st?.label || row.status}</span></td></tr>; })}</tbody></table></div></> : <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-500">Aucun envoi enregistré pour le moment.</p>}</div>
   </section>;
 }

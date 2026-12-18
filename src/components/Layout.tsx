@@ -1,16 +1,17 @@
 import BrandMark from './BrandMark';
 import UserAvatar, { systemRoleLabel } from './UserAvatar';
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import type { AppDispatch, RootState } from '../store/store';
-import { countNouveauxCourriers } from '../utils/nouveaux';
+import { countNouveauxParMenu, LISTE_VISIT_EVENT } from '../utils/nouveaux';
 import { useAuth } from '../context/AuthContext';
 import { useSyncStatus } from '../context/SyncStatusContext';
 import { Role } from '../types';
 import { simpleNotificationService } from '../services/simpleNotificationService';
 import { storageSyncService } from '../services/storageSyncService';
 import { laravelApiService } from '../services/laravelApiService';
+import { wakeDispatch } from '../services/dispatchWake';
 import { fetchCourriers } from '../store/slices/courriersSlice';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { useNetworkStatus } from '../context/NetworkStatusContext';
@@ -59,12 +60,53 @@ interface Notification {
   updatedAt: Date;
 }
 
+/** Pastille « nouveaux courriers » du menu (masquée à zéro). */
+const NewBadge: React.FC<{ count: number; small?: boolean }> = ({ count, small = false }) => count > 0 ? (
+  <span
+    className={`sidebar-new-badge ${small ? 'is-small' : ''} shrink-0 rounded-full bg-indigo-500 text-white font-bold flex items-center justify-center tabular-nums`}
+    style={small ? { minWidth: 16, height: 16, padding: '0 4px', fontSize: 9 } : { minWidth: 18, height: 18, padding: '0 5px', fontSize: 10 }}
+    title={`${count} nouveau${count > 1 ? 'x' : ''} courrier${count > 1 ? 's' : ''}`}
+    aria-label={`${count} nouveau${count > 1 ? 'x' : ''}`}
+  >
+    {count > 99 ? '99+' : count}
+  </span>
+) : null;
+
 const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const dispatch = useDispatch<AppDispatch>();
   // P8 — Badge « nouveaux courriers » sur l'item « Courriers » du menu principal
   const courriersItems = useSelector((s: RootState) => s.courriers.items);
-  const nouveauxCourriersCount = countNouveauxCourriers(courriersItems);
-  const { user, logout, hasRole, lockSession } = useAuth();
+  const courriersLoading = useSelector((s: RootState) => s.courriers.loading);
+  // Les badges se recalculent quand la liste est consultée (la date de visite change).
+  const [visitTick, setVisitTick] = useState(0);
+  useEffect(() => {
+    const onVisit = () => setVisitTick(t => t + 1);
+    window.addEventListener(LISTE_VISIT_EVENT, onVisit);
+    window.addEventListener('storage', onVisit);
+    return () => { window.removeEventListener(LISTE_VISIT_EVENT, onVisit); window.removeEventListener('storage', onVisit); };
+  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const nouveaux = useMemo(() => countNouveauxParMenu(courriersItems), [courriersItems, visitTick]);
+  const nouveauxCourriersCount = nouveaux.total;
+  const { user, logout, hasRole, lockSession, authReady, locked } = useAuth();
+  // Réveille le service d'envoi (e-mail, WhatsApp) tant qu'un utilisateur est connecté.
+  useEffect(() => {
+    if (!user || locked) return;
+    void wakeDispatch();
+    const id = window.setInterval(() => { if (document.visibilityState === 'visible') void wakeDispatch(); }, 120_000);
+    return () => window.clearInterval(id);
+  }, [user?.id, locked]);
+  const courriersError = useSelector((s: RootState) => s.courriers.error);
+  // Charger les courriers pour les badges du menu, quelle que soit la page d'arrivée, une fois la session validée.
+  const badgeRetries = useRef(0);
+  useEffect(() => {
+    if (!user || !authReady || locked || courriersItems.length > 0 || courriersLoading || !laravelApiService.isConfigured()) return;
+    if (courriersError && badgeRetries.current >= 2) return;
+    const delay = courriersError ? 3000 : 0;
+    const timer = window.setTimeout(() => { if (courriersError) badgeRetries.current += 1; void dispatch(fetchCourriers()); }, delay);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, authReady, locked, courriersError]);
   const { online, isApiStatus } = useNetworkStatus();
   const syncStatus = useSyncStatus();
   const navigate = useNavigate();
@@ -421,8 +463,9 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               {/* Courriers avec sous-menus (Sens × Type) */}
               {sidebarCollapsed ? (
                 <Link to="/courriers" className="flex items-center justify-center px-3 py-3 rounded-xl sidebar-text-muted hover:bg-white/8 hover:sidebar-text transition-colors" title="Courriers">
-                  <div className={`w-10 h-10 flex items-center justify-center rounded-lg ${isCourrierActive ? 'bg-white/25 sidebar-text' : 'sidebar-text-muted'}`}>
+                  <div className={`relative w-10 h-10 flex items-center justify-center rounded-lg ${isCourrierActive ? 'bg-white/25 sidebar-text' : 'sidebar-text-muted'}`}>
                     <FontAwesomeIcon icon={faFileAlt} className="w-4 h-4" />
+                    {nouveauxCourriersCount > 0 && <span className="absolute -top-1 -right-1"><NewBadge count={nouveauxCourriersCount} small /></span>}
                   </div>
                 </Link>
               ) : (
@@ -440,37 +483,30 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                       <FontAwesomeIcon icon={faFileAlt} className="w-4 h-4" />
                     </div>
                     <span className="font-medium flex-1 text-left">Courriers</span>
-                    {nouveauxCourriersCount > 0 && (
-                      <span
-                        className="min-w-[18px] h-[18px] px-1 rounded-full bg-indigo-500 text-white text-[10px] font-bold flex items-center justify-center"
-                        title={`${nouveauxCourriersCount} nouveau(x) courrier(s)`}
-                      >
-                        {nouveauxCourriersCount > 9 ? '9+' : nouveauxCourriersCount}
-                      </span>
-                    )}
+                    <NewBadge count={nouveauxCourriersCount} />
                     <FontAwesomeIcon icon={expandedCourriers ? faChevronDown : faChevronRight} className="w-3.5 h-3.5 sidebar-text-muted group-hover:sidebar-text" />
                   </button>
                   {expandedCourriers && (
                     <div className="ml-6 pl-4 mt-1.5 border-l-2 sidebar-border space-y-0.5 animate-fade-in">
-                      <Link to="/courriers" className={`block py-2 px-3 rounded-lg text-sm transition-colors ${isCourrierSubActive() ? 'bg-white/20 sidebar-text font-semibold' : 'sidebar-text-muted hover:bg-white/8 hover:sidebar-text'}`}>Tous</Link>
+                      <Link to="/courriers" className={`flex items-center justify-between gap-2 py-2 px-3 rounded-lg text-sm transition-colors ${isCourrierSubActive() ? 'bg-white/20 sidebar-text font-semibold' : 'sidebar-text-muted hover:bg-white/8 hover:sidebar-text'}`}><span>Tous</span><NewBadge count={nouveaux.total} small /></Link>
                       <button type="button" onClick={() => setExpandedCourriersEntrant(!expandedCourriersEntrant)} className="w-full flex items-center justify-between py-2 px-3 rounded-lg text-sm sidebar-text-label hover:bg-white/8 hover:sidebar-text-muted text-left font-semibold uppercase tracking-wider">
-                        Entrant
-                        <FontAwesomeIcon icon={expandedCourriersEntrant ? faChevronDown : faChevronRight} className="w-3 h-3" />
+                        <span className="flex-1">Entrant</span>
+                        <span className="flex items-center gap-2"><NewBadge count={nouveaux.ENTRANT.total} small /><FontAwesomeIcon icon={expandedCourriersEntrant ? faChevronDown : faChevronRight} className="w-3 h-3" /></span>
                       </button>
                       {expandedCourriersEntrant && (
                         <div className="pl-3 ml-1 border-l border-white/15 space-y-0.5">
-                          <Link to="/courriers?sens=ENTRANT&type=INTERNE" className={`block py-2 px-3 rounded-lg text-sm transition-colors ${isCourrierSubActive('ENTRANT', 'INTERNE') ? 'bg-white/20 sidebar-text font-semibold' : 'sidebar-text-muted hover:bg-white/8 hover:sidebar-text'}`}>Interne</Link>
-                          <Link to="/courriers?sens=ENTRANT&type=EXTERNE" className={`block py-2 px-3 rounded-lg text-sm transition-colors ${isCourrierSubActive('ENTRANT', 'EXTERNE') ? 'bg-white/20 sidebar-text font-semibold' : 'sidebar-text-muted hover:bg-white/8 hover:sidebar-text'}`}>Externe</Link>
+                          <Link to="/courriers?sens=ENTRANT&type=INTERNE" className={`flex items-center justify-between gap-2 py-2 px-3 rounded-lg text-sm transition-colors ${isCourrierSubActive('ENTRANT', 'INTERNE') ? 'bg-white/20 sidebar-text font-semibold' : 'sidebar-text-muted hover:bg-white/8 hover:sidebar-text'}`}><span>Interne</span><NewBadge count={nouveaux.ENTRANT.INTERNE} small /></Link>
+                          <Link to="/courriers?sens=ENTRANT&type=EXTERNE" className={`flex items-center justify-between gap-2 py-2 px-3 rounded-lg text-sm transition-colors ${isCourrierSubActive('ENTRANT', 'EXTERNE') ? 'bg-white/20 sidebar-text font-semibold' : 'sidebar-text-muted hover:bg-white/8 hover:sidebar-text'}`}><span>Externe</span><NewBadge count={nouveaux.ENTRANT.EXTERNE} small /></Link>
                         </div>
                       )}
                       <button type="button" onClick={() => setExpandedCourriersSortant(!expandedCourriersSortant)} className="w-full flex items-center justify-between py-2 px-3 rounded-lg text-sm sidebar-text-label hover:bg-white/8 hover:sidebar-text-muted text-left font-semibold uppercase tracking-wider">
-                        Sortant
-                        <FontAwesomeIcon icon={expandedCourriersSortant ? faChevronDown : faChevronRight} className="w-3 h-3" />
+                        <span className="flex-1">Sortant</span>
+                        <span className="flex items-center gap-2"><NewBadge count={nouveaux.SORTANT.total} small /><FontAwesomeIcon icon={expandedCourriersSortant ? faChevronDown : faChevronRight} className="w-3 h-3" /></span>
                       </button>
                       {expandedCourriersSortant && (
                         <div className="pl-3 ml-1 border-l border-white/15 space-y-0.5">
-                          <Link to="/courriers?sens=SORTANT&type=INTERNE" className={`block py-2 px-3 rounded-lg text-sm transition-colors ${isCourrierSubActive('SORTANT', 'INTERNE') ? 'bg-white/20 sidebar-text font-semibold' : 'sidebar-text-muted hover:bg-white/8 hover:sidebar-text'}`}>Interne</Link>
-                          <Link to="/courriers?sens=SORTANT&type=EXTERNE" className={`block py-2 px-3 rounded-lg text-sm transition-colors ${isCourrierSubActive('SORTANT', 'EXTERNE') ? 'bg-white/20 sidebar-text font-semibold' : 'sidebar-text-muted hover:bg-white/8 hover:sidebar-text'}`}>Externe</Link>
+                          <Link to="/courriers?sens=SORTANT&type=INTERNE" className={`flex items-center justify-between gap-2 py-2 px-3 rounded-lg text-sm transition-colors ${isCourrierSubActive('SORTANT', 'INTERNE') ? 'bg-white/20 sidebar-text font-semibold' : 'sidebar-text-muted hover:bg-white/8 hover:sidebar-text'}`}><span>Interne</span><NewBadge count={nouveaux.SORTANT.INTERNE} small /></Link>
+                          <Link to="/courriers?sens=SORTANT&type=EXTERNE" className={`flex items-center justify-between gap-2 py-2 px-3 rounded-lg text-sm transition-colors ${isCourrierSubActive('SORTANT', 'EXTERNE') ? 'bg-white/20 sidebar-text font-semibold' : 'sidebar-text-muted hover:bg-white/8 hover:sidebar-text'}`}><span>Externe</span><NewBadge count={nouveaux.SORTANT.EXTERNE} small /></Link>
                         </div>
                       )}
                     </div>
@@ -656,7 +692,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             transform: 'translateZ(0)',
             isolation: 'isolate'
           }}>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2 sm:gap-4 min-w-0">
               <button
                 aria-label="Ouvrir la navigation" aria-expanded={sidebarOpen} aria-controls="primary-navigation"
                 onClick={() => setSidebarOpen(true)}
@@ -664,7 +700,13 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               >
                 <FontAwesomeIcon icon={faBars} className="w-5 h-5" />
               </button>
-              
+
+              {/* Logo visible sur téléphone et tablette (la barre latérale est alors masquée) */}
+              <Link to="/dashboard" className="lg:hidden flex items-center gap-2.5 min-h-[44px] rounded-xl" aria-label="GestionCourriers — tableau de bord">
+                <BrandMark size={36} className="gc-sidebar-mark"/>
+                <span className="md:hidden text-base font-bold text-surface-900 tracking-tight leading-tight" aria-hidden="true">GestionCourriers</span>
+              </Link>
+
               <div className="hidden md:block">
                 <h2 className="text-xl font-bold text-surface-900 tracking-tight">
                   {pageTitle}

@@ -150,6 +150,7 @@ function AppContent() {
               </ProtectedRoute>
             }
           />
+          <Route path="/courriers/:id/previsualisation" element={<ProtectedRoute><DetailCourrier previewOnly /></ProtectedRoute>} />
           <Route
             path="/courriers/:id"
             element={
@@ -341,6 +342,8 @@ function AppContent() {
               </ProtectedRoute>
             }
           />
+          {/* Adresse inconnue : retour à l'accueil (tableau de bord, ou connexion si la session a expiré). */}
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>
       </BrowserRouter>

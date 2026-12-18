@@ -1,3 +1,4 @@
+import { compatDirectUrl } from '../utils/dispatchServiceUrl';
 // v2.1 - Cache buster: force reload
 import { getAuthToken, getBaseUrl } from './laravelApiService';
 
@@ -185,7 +186,9 @@ class OptimizedUploadService {
     formData.append('courrierId', courrierId);
     if (creePar) formData.append('creePar', creePar);
 
-    const res = await fetch(`${baseUrl}/api/courriers/${courrierId}/fichiers`, {
+    // En recette, l'ajout de fichiers est servi par le service compagnon.
+    const endpoint = compatDirectUrl(baseUrl, `courriers/${encodeURIComponent(courrierId)}/fichiers`, 'POST', (import.meta as { env?: Record<string, string> }).env?.VITE_DISPATCH_URL) ?? `${baseUrl}/api/courriers/${courrierId}/fichiers`;
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 
         'Authorization': `Bearer ${token}`,

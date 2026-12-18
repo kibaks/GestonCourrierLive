@@ -3,12 +3,13 @@ import ProfileSecurity from '../components/ProfileSecurity';
 import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Role } from '../types';
-import { Channels, Profile, profileRequest } from '../services/profileService';
+import { Communications, Profile, profileRequest } from '../services/profileService';
+import NotificationPreferencesGrid from '../components/NotificationPreferencesGrid';
+import { channelStatus, columnState } from '../utils/notificationChannels';
 import { useNavigate } from 'react-router-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faUser, faEnvelope, faShieldAlt, faCommentDots, faSave, faCamera, faPen, faBriefcase, faLocationDot, faPhone, faBuilding, faCircleCheck, faArrowRight } from '@fortawesome/free-solid-svg-icons';
 
-const emptyChannels: Channels = { app: true, email: false, sms: false, whatsapp: false };
 const fields = [
   ['nom', 'Nom complet', 'text'], ['jobTitle', 'Fonction', 'text'],
   ['professionalPhone', 'Téléphone professionnel', 'tel'], ['personalPhone', 'Téléphone personnel', 'tel'],
@@ -51,13 +52,16 @@ export default function Profil() {
     void perform(async () => { const data = new FormData(); data.append(kind, file); const updated = await profileRequest<Profile>(`profile/${kind}`, data); setProfile(updated); refreshProfile(updated); setSuccess(kind === 'cover' ? 'Couverture mise à jour.' : 'Photo mise à jour.'); });
   };
   const input = 'mt-2 w-full rounded-xl border border-surface-200 bg-white px-4 py-3 text-surface-900 focus:outline-none focus:ring-2 focus:ring-primary-500';
-  const channels = profile?.notificationPreferences?.default || emptyChannels;
-  const setChannel = (key: keyof Channels, value: boolean) => {
-    if (!profile) return;
-    const next = { ...channels, [key]: value };
-    // Apply the displayed global choice to existing per-event preferences as well.
-    const preferences = Object.fromEntries(Object.entries(profile.notificationPreferences || {}).map(([type, prefs]) => [type, { ...prefs, [key]: value }]));
-    setProfile({ ...profile, notificationPreferences: { ...preferences, default: next } });
+  // Réglages de messagerie de l'organisation : lisibles par l'administration seulement, sinon ignorés.
+  const [org, setOrg] = useState<Communications | null>(null);
+  useEffect(() => { const controller = new AbortController(); profileRequest<Communications>('communications', undefined, 'GET', controller.signal).then(setOrg).catch(() => undefined); return () => controller.abort(); }, []);
+  const orgOff = (channel: 'email' | 'sms' | 'whatsapp') => org && channelStatus(channel, org).tone !== 'ok' ? `${channelStatus(channel, org).label} par l’administration` : null;
+  // Aperçu : un canal est « actif » s'il sert au moins pour un événement.
+  const channels = Object.fromEntries((['app', 'email', 'sms', 'whatsapp'] as const).map(k => [k, columnState(profile?.notificationPreferences, k) !== 'none'])) as Record<'app' | 'email' | 'sms' | 'whatsapp', boolean>;
+  const availability = {
+    email: orgOff('email'),
+    whatsapp: orgOff('whatsapp') || (profile && !profile.smsVerified ? 'Numéro à vérifier ci-dessous' : null),
+    sms: orgOff('sms') || (profile && !profile.smsVerified ? 'Numéro à vérifier ci-dessous' : null),
   };
   return <div className="mx-auto max-w-6xl space-y-5 pb-8">
     <input ref={photoInput} aria-label="Importer une photo de profil" type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={busy} onChange={e => { upload(e.target.files?.[0]); e.target.value = ''; }} />
@@ -115,11 +119,8 @@ export default function Profil() {
         </fieldset>
       </form>}
       {tab === 'notifications' && <section className="rounded-2xl border border-surface-200 bg-white p-5 sm:p-8 shadow-card">
-        <h2 className="text-xl font-bold text-surface-900">Comment souhaitez-vous être informé ?</h2><p className="mt-2 text-sm text-surface-500">Choisissez vos canaux pour les nouvelles notifications de courrier, de tâches et de workflow.</p>
-        <form onSubmit={save} className="mt-6 space-y-5"><fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
-          {([['email', 'E-mail', 'À votre adresse de connexion'], ['sms', 'SMS', 'Sur votre numéro vérifié'], ['whatsapp', 'WhatsApp', 'Sur le même numéro vérifié']] as const).map(([key, title, description]) => <label key={key} className="flex cursor-pointer items-center gap-3 rounded-xl border border-surface-200 p-4"><input type="checkbox" checked={!!channels[key]} onChange={e => setChannel(key, e.target.checked)} className="h-4 w-4" /><span><span className="block font-semibold text-surface-900">{title}</span><span className="text-xs text-surface-500">{description}</span></span></label>)}
-          <div className="rounded-xl bg-surface-50 p-4 text-sm text-surface-600">Les notifications restent disponibles dans l’application.</div>
-        </fieldset><p className="text-sm text-surface-500">En cochant SMS ou WhatsApp, vous acceptez de recevoir les notifications sur votre numéro. L’administrateur doit activer les services correspondants.</p>
+        <h2 className="text-xl font-bold text-surface-900">Comment souhaitez-vous être informé ?</h2><p className="mt-2 text-sm text-surface-500">Pour chaque événement de vos courriers, choisissez les canaux par lesquels vous êtes prévenu.</p>
+        <form onSubmit={save} className="mt-6 space-y-5"><NotificationPreferencesGrid value={profile.notificationPreferences} disabled={busy} availability={availability} onChange={next => setProfile({ ...profile, notificationPreferences: next })} /><p className="text-sm text-surface-500">En cochant SMS ou WhatsApp, vous acceptez de recevoir les notifications sur votre numéro. L’administrateur doit activer les services correspondants.</p>
           <button disabled={busy} className="rounded-xl bg-primary-600 px-5 py-3 font-semibold text-white disabled:opacity-50">{busy ? 'Enregistrement…' : 'Enregistrer mes préférences'}</button>
         </form>
         <div className="mt-8 border-t border-surface-100 pt-6"><h3 className="font-bold text-surface-900">Numéro SMS et WhatsApp</h3><p className="mt-2 text-sm text-surface-500">{profile.smsVerified ? `Numéro vérifié : ${profile.smsPhone}` : 'Vérifiez votre numéro par SMS avant de recevoir des notifications SMS ou WhatsApp.'}</p>
