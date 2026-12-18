@@ -22,8 +22,8 @@ il passe alors par WIA.
 
 ## Le plus simple : double-clic
 
-Téléchargez le paquet depuis l'application (Paramètres › Gestion des scanners › Télécharger
-l'agent), décompressez-le, puis :
+Téléchargez le paquet de votre système depuis l'application (Paramètres › Gestion des scanners ;
+le bouton s'adapte : Windows ou Mac), décompressez-le, puis :
 
 - **Windows** : double-cliquez sur `Installer (Windows).cmd`. Si Windows affiche « Windows a
   protégé votre ordinateur », cliquez sur « Informations complémentaires » puis « Exécuter quand même ».

@@ -2,7 +2,11 @@ import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faDownload } from '@fortawesome/free-solid-svg-icons';
 
-export const SCANNER_AGENT_PACKAGE_URL = '/downloads/agent-numerisation-armp.zip';
+/** Un paquet par système : chacun ne contient que son installateur. */
+const SCANNER_AGENT_PACKAGES = {
+  windows: '/downloads/agent-numerisation-armp-windows.zip',
+  mac: '/downloads/agent-numerisation-armp-mac.zip',
+} as const;
 
 type Platform = 'windows' | 'mac' | 'other';
 
@@ -49,15 +53,19 @@ export default function ScannerAgentDownload({ compact = false }: { compact?: bo
         </>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <a
-          href={SCANNER_AGENT_PACKAGE_URL}
-          download="agent-numerisation-armp.zip"
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-        >
-          <FontAwesomeIcon icon={faDownload} aria-hidden="true" />
-          Télécharger l’agent{platform !== 'other' ? ` (${STEPS[platform].label})` : ''}
-        </a>
-        <span className="text-xs text-gray-500">Fichier .zip léger · même paquet pour Windows et Mac</span>
+        {/* Bouton du système de ce poste uniquement ; les deux si le système n'est pas reconnu. */}
+        {shown.map(key => (
+          <a
+            key={key}
+            href={SCANNER_AGENT_PACKAGES[key]}
+            download={`agent-numerisation-armp-${key}.zip`}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+          >
+            <FontAwesomeIcon icon={faDownload} aria-hidden="true" />
+            Télécharger pour {STEPS[key].label}
+          </a>
+        ))}
+        <span className="text-xs text-gray-500">Fichier .zip léger</span>
       </div>
       {shown.map(key => (
         <div key={key} className="mt-3">
