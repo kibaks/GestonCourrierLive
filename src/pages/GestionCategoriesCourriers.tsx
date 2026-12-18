@@ -112,7 +112,9 @@ const GestionCategoriesCourriers: React.FC = () => {
       closeModal();
     } catch (error) {
       console.error('Erreur sauvegarde catégorie:', error);
-      showAlert('Erreur lors de la sauvegarde de la catégorie', 'error');
+      // Afficher la raison donnée par le serveur (nom déjà utilisé, parent introuvable…).
+      const reason = error instanceof Error && error.message ? error.message : '';
+      showAlert(reason ? `Catégorie non enregistrée : ${reason}` : 'Erreur lors de la sauvegarde de la catégorie', 'error');
     }
   };
 

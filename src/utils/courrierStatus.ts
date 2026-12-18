@@ -3,7 +3,7 @@ export const courrierCycleStatuses = ['ENREGISTRE','ASSIGNE','EN_TRAITEMENT','TR
 export const courrierStatusLabels: Record<string,string> = {
   ENREGISTRE:'En attente d’orientation', EN_ATTENTE_DG:'En attente d’orientation',
   ASSIGNE:'Orienté', ORIENTE_DG:'Orienté', ORIENTE_DIRECTEUR:'Orienté',
-  EN_TRAITEMENT:'En traitement', TRAITE:'Traité', ARCHIVE:'Archivé',
+  EN_TRAITEMENT:'En traitement', TRAITE:'Terminé', ARCHIVE:'Archivé',
 };
 export function courrierStatusLabel(status:string):string {return courrierStatusLabels[status] || status;}
 export function courrierStatusGroup(status:string):string {

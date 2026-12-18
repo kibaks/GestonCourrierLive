@@ -1161,7 +1161,7 @@ const EnregistrerCourrier: React.FC = () => {
           ...formDataForApi,
           expediteur: resolvedExpediteur || formData.expediteur,
           destinataire: resolvedDestinataire || formData.destinataire,
-          extraFields: extraFieldsResolved,
+          extraFields: {...extraFieldsResolved,piecesAnnoncees:selectedFiles.length},
           priorite: resolvedPriorite,
           createdAt: new Date().toISOString(),
           enregistrePar: user?.id || 'system',
