@@ -881,7 +881,7 @@ const EnregistrerCourrier: React.FC = () => {
     if (currentStep === 3) {
       // En mode édition, permettre de passer si des fichiers existants sont présents
       // OU si de nouveaux fichiers ont été ajoutés
-      return selectedFiles.length > 0 || documentFile || (isEditMode && existingFiles.length > 0);
+      return selectedFiles.some(file=>file.size>0) || (isEditMode && existingFiles.some(f=>f.type==='fichier'));
     }
     return true;
   };
@@ -1068,6 +1068,11 @@ const EnregistrerCourrier: React.FC = () => {
   
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (!isEditMode && (!selectedFiles.length || selectedFiles.some(file=>!file.size))) {
+      setCurrentStep(3);
+      showAlert('Joignez au moins un fichier non vide avant l’enregistrement.', 'warning');
+      return;
+    }
     // Guard : seul le Secrétaire DG (et SUPER_ADMIN) peut créer un courrier EXTERNE
     if (formData.type === TypeCourrier.EXTERNE && !canCreateExterne) {
       alert('Vous n\'êtes pas autorisé à créer un courrier externe. Cette action est réservée au Secrétaire de la Direction Générale.');
@@ -1159,6 +1164,7 @@ const EnregistrerCourrier: React.FC = () => {
 
         const courrierData: any = {
           ...formDataForApi,
+          depotIds: await laravelApiService.prepareRegistrationFiles(selectedFiles),
           expediteur: resolvedExpediteur || formData.expediteur,
           destinataire: resolvedDestinataire || formData.destinataire,
           extraFields: extraFieldsResolved,
@@ -1186,7 +1192,7 @@ const EnregistrerCourrier: React.FC = () => {
 
       // Le courrier est déjà créé. Ne pas quitter la page avant la fin des transferts.
       let missingFiles: string[] = [];
-      if (laravelApiService.isConfigured() && selectedFiles.length) {
+      if (isEditMode && laravelApiService.isConfigured() && selectedFiles.length) {
         try {
           const results = await optimizedUploadService.uploadFiles(courrierId, selectedFiles, {
             maxConcurrent: 1, maxRetries: 1, timeout: 60000,
@@ -2149,7 +2155,7 @@ const EnregistrerCourrier: React.FC = () => {
                 </div>
                 <div>
                   <h2 className="text-xl font-bold text-slate-900">Documents et Pièces Jointes</h2>
-                  <p className="text-sm text-slate-600">Ajoutez les fichiers associés au courrier</p>
+                  <p className="text-sm text-slate-600">Au moins une pièce jointe est obligatoire pour enregistrer le courrier.</p>
                 </div>
               </div>
 
