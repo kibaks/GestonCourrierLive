@@ -87,7 +87,7 @@ for ($i = 0; $i -lt 120 -and -not $ok; $i++) {
 }
 if ($ok) {
   Write-Host "Agent de numérisation installé et démarré (http://127.0.0.1:$Port)." -ForegroundColor Green
-  Write-Host 'Ouvrez l’application : Paramètres > Gestion des scanners > Détecter.'
+  Write-Host "Ouvrez l'application : Paramètres > Scanners, puis cliquez sur Rafraîchir."
 } else {
   Write-Host "L'agent ne répond pas. Consultez $Target\agent.log" -ForegroundColor Red
   exit 1

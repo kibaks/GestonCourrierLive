@@ -1,6 +1,6 @@
 {
   "Installer (Windows).cmd": "3dfdab3f88be2c609c4f51f6e0ab77110d1b7aae5991f55512f75df7916ccabb",
-  "install-agent-windows.ps1": "96c67ba1ebadd606cc946c8fde8cef75ff13b28a3f29f6bec3bbafbe8565b25b",
+  "install-agent-windows.ps1": "bce0ee862067cdac2f1f4559102011c5411fdc1586466a564826d8dfc3cad6c7",
   "Installer (Mac).command": "fef5863604730bc1bbdc14b711a8c64b526490c15bba98c6622fe391be44207a",
   "install-agent-mac.sh": "aacc9c7391e9bed890c0e70b2a5671f633dbfcbee39c64f7e0b2cd91ed445f61",
   "AGENT-NUMERISATION.md": "bbb7efaecdce60b81dd67ceea9c0016e5609955c759eb019d659a2717ad6e35d",

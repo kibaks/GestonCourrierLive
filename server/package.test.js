@@ -21,3 +21,12 @@ test('un installateur par système (Windows .exe, Mac .pkg)', () => {
   for (const f of filesFor('windows')) assert.ok(exe.includes(`agent-numerisation-armp/${f}`), `${f} manque dans l’installateur Windows`);
   for (const f of PLATFORM_FILES.mac) assert.ok(!exe.includes(`agent-numerisation-armp/${f}`), `${f} ne doit pas être dans l’installateur Windows`);
 });
+
+test('scripts PowerShell sans apostrophes ni guillemets typographiques', () => {
+  // PowerShell traite ‘ ’ “ ” comme de vrais guillemets : un « l’application » ferme la chaîne
+  // et le script entier est refusé (« Le terminateur est manquant dans la chaîne »).
+  for (const f of PLATFORM_FILES.windows.filter(name => name.endsWith('.ps1'))) {
+    const lines = readFileSync(new URL(f, import.meta.url), 'utf8').split('\n');
+    lines.forEach((line, i) => assert.ok(!/[‘’“”]/.test(line), `${f}:${i + 1} contient un guillemet typographique`));
+  }
+});
