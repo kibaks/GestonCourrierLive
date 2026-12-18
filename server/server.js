@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import { exec } from 'child_process';
+import { randomUUID } from 'crypto';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -21,7 +22,10 @@ function runPowerShellAsync(script, timeoutMs = 15000) {
     return Promise.reject(new Error('runPowerShellAsync uniquement sur Windows'));
   }
   const tmpDir = os.tmpdir();
-  const scriptPath = join(tmpDir, `scan-detect-${Date.now()}.ps1`);
+  // Nom unique : plusieurs détections PowerShell partent en même temps (WIA, pilotes, imprimantes).
+  // Avec la seule milliseconde, elles partageaient le même fichier : l'une écrasait ou supprimait
+  // le script de l'autre, et Windows ne voyait alors pas toujours le scanner.
+  const scriptPath = join(tmpDir, `scan-detect-${randomUUID()}.ps1`);
   return new Promise((resolve, reject) => {
     fs.writeFile(scriptPath, script, 'utf8', (errWrite) => {
       if (errWrite) {
@@ -1049,7 +1053,9 @@ const scannerInterface = {
       }
     }
     if (scanner.escl?.base) {
-      return (await fetchCapabilities(scanner.escl.base, 2500)) ? 'online' : 'offline';
+      // Copieur en veille : même patience qu'à la détection (5 s, puis une seconde tentative).
+      const base = scanner.escl.base;
+      return ((await fetchCapabilities(base, 5000)) || (await fetchCapabilities(base, 5000))) ? 'online' : 'offline';
     }
     if (scanner.type === 'network' && isIPv4(scanner.ipAddress)) {
       try {
@@ -1257,7 +1263,10 @@ app.get('/api/scanners/detect', async (req, res) => {
         scannerInterface.checkScannerStatus(scanner),
         new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))
       ]).catch(() => 'offline');
-    const statuses = await Promise.all(uniqueScanners.map(s => statusWithTimeout(s)));
+    // Scanners AirScan (eSCL) : leurs capacités viennent d'être lues pendant la détection, ils sont
+    // donc en ligne. Une seconde vérification, plus courte, les déclarait « hors ligne » quand un
+    // copieur sortait de veille (le scanner semblait alors ne pas être détecté).
+    const statuses = await Promise.all(uniqueScanners.map(s => s.protocol === 'escl' ? 'online' : statusWithTimeout(s)));
     uniqueScanners.forEach((s, i) => { s.status = statuses[i]; });
 
     // Garantir un nom (et fabricant/modèle) non vides pour l'affichage

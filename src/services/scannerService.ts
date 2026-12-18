@@ -1,5 +1,4 @@
 // Service pour la détection et la gestion des scanners réseau
-import { macScannerService } from './macScannerService';
 
 /** Format de sortie du scan */
 export type ScanFormat = 'PDF' | 'JPEG' | 'PNG' | 'TIFF';
@@ -109,13 +108,18 @@ const getScannerApiBaseUrl = (): string => {
 
 /** Vérifie si le serveur de scan (backend) répond. */
 export async function checkScannerBackendHealth(): Promise<boolean> {
-  try {
-    const base = getScannerApiBaseUrl();
-    const res = await fetch(`${base}/api/health`, { method: 'GET', signal: AbortSignal.timeout(5000) });
-    return res.ok;
-  } catch {
-    return false;
+  const base = getScannerApiBaseUrl();
+  // Après une longue inactivité, macOS peut mettre quelques secondes à réveiller l'agent :
+  // une seconde tentative, plus patiente, évite de le déclarer absent à tort.
+  for (const timeoutMs of [5000, 12000]) {
+    try {
+      const res = await fetch(`${base}/api/health`, { method: 'GET', signal: AbortSignal.timeout(timeoutMs) });
+      if (res.ok) return true;
+    } catch {
+      // nouvelle tentative
+    }
   }
+  return false;
 }
 
 /** Config du serveur de scan : plateforme (macOS/Windows/Linux) et méthode de détection recommandée. */
@@ -283,34 +287,9 @@ class ScannerService {
         throw new Error(`Erreur HTTP: ${response.status}`);
       }
 
+      // Sur macOS, l'agent cherche déjà SANE, USB et AirScan dans cet appel : un second appel
+      // (ancienne détection « Mac ») doublait la durée et créait des doublons SANE (identifiants horodatés).
       const detectedScanners: Scanner[] = await response.json();
-
-      // Sur macOS, compléter avec la détection ICA/SANE locale
-      if (navigator.platform.includes('Mac') || navigator.userAgent.includes('Mac')) {
-        try {
-          const macScanners = await macScannerService.listScanners();
-          const adaptedScanners: Scanner[] = macScanners.map(s => ({
-            id: s.id,
-            name: s.name,
-            type: s.type === 'ica' ? 'local' : (s.type === 'sane' ? 'vendor-driver' : 'network'),
-            manufacturer: s.manufacturer || 'Unknown',
-            model: s.model || 'Unknown',
-            ipAddress: undefined,
-            status: s.status,
-            capabilities: {
-              color: s.capabilities.color,
-              duplex: s.capabilities.duplex,
-              resolution: s.capabilities.resolutions,
-              formats: s.capabilities.formats as any
-            }
-          }));
-          // Même agent, deuxième appel : ne pas dupliquer (un doublon perdrait le mode AirScan sans pilote).
-          const known = new Set(detectedScanners.map(s => s.id));
-          detectedScanners.push(...adaptedScanners.filter(s => !known.has(s.id)));
-        } catch (macError) {
-          console.warn('Détection Mac échouée:', macError);
-        }
-      }
 
       // Fusionner avec les scanners déjà sauvegardés (évite la disparition après navigation)
       const saved = this.getSavedScanners();
