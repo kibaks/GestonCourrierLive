@@ -572,7 +572,8 @@ class ScannerService {
         // Correction propre à ce scanneur et à cette source (administration ou ce poste) :
         // ex. Canon dont le bac renvoie les pages couchées.
         const rotation = sharedRotation(scannerId, (options.scanSource || 'vitre') as 'vitre' | 'bac');
-        if (rotation) resultFile = await rotateScannedFile(resultFile, rotation);
+        // Page verticale conservée, sauf si le scan est demandé en paysage.
+        if (rotation) resultFile = await rotateScannedFile(resultFile, rotation, { keepPortrait: options.orientation !== 'landscape' });
         const limitKb = (options.compressionLimitKb != null && options.compressionLimitKb > 0) ? options.compressionLimitKb : 500;
         const shouldCompress = options.compress === true && limitKb > 0;
         const isImageByType = (contentType || '').toLowerCase().includes('image/');
