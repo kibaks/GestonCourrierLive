@@ -271,3 +271,18 @@ test('eSCL : image posée selon la taille de page, l’orientation et la mise à
   const reread = await PDFDocument.load(await pdf.save());
   assert.equal(reread.getPageCount(), 5);
 });
+
+test('eSCL : rotation du scanneur appliquée en dernier (pages du chargeur couchées)', async () => {
+  const { PDFDocument, degrees } = await import('pdf-lib');
+  const { applyOrientation, applyRotation } = await import('./escl.js');
+  const pdf = await PDFDocument.create();
+  pdf.addPage([595, 842]);
+  const already = pdf.addPage([595, 842]); already.setRotation(degrees(270));
+  applyOrientation(pdf, 'portrait');
+  // Portrait d'abord (la 2e page, couchée à 270°, est redressée à 0°), puis le quart de tour du scanneur.
+  applyRotation(pdf, 90);
+  assert.deepEqual(pdf.getPages().map(p => p.getRotation().angle), [90, 90]);
+  applyRotation(pdf, 0);
+  applyRotation(pdf, 45); // valeur non prévue : ignorée
+  assert.deepEqual(pdf.getPages().map(p => p.getRotation().angle), [90, 90]);
+});

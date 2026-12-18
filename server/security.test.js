@@ -59,3 +59,12 @@ test('adresses eSCL de l’administration : réseau local seulement', async () =
   assert.deepEqual(sanitizeEsclBases('http://172.16.0.9/eSCL'), ['http://172.16.0.9/eSCL']);
   assert.equal(sanitizeEsclBases(Array.from({ length: 50 }, (_, i) => `http://10.0.0.${i + 1}/eSCL`)).length, 20);
 });
+
+test('rotation du scanneur : quarts de tour seulement', async () => {
+  const { sanitizeScanOptions } = await import('./security.js');
+  assert.equal(sanitizeScanOptions({ rotation: 90 }).rotation, 90);
+  assert.equal(sanitizeScanOptions({ rotation: '270' }).rotation, 270);
+  assert.equal(sanitizeScanOptions({ rotation: 45 }).rotation, 0);
+  assert.equal(sanitizeScanOptions({ rotation: '$(calc)' }).rotation, 0);
+  assert.equal(sanitizeScanOptions({}).rotation, 0);
+});

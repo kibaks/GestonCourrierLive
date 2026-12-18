@@ -112,5 +112,7 @@ export function sanitizeScanOptions(body = {}) {
     pageSize: oneOf(String(body.pageSize || 'A4'), ['A4', 'A3', 'Letter', 'Legal', 'Auto'], 'A4'),
     orientation: oneOf(String(body.orientation || 'auto').toLowerCase(), ['auto', 'portrait', 'landscape', 'paysage'], 'auto'),
     imageScaleMode: oneOf(String(body.imageScaleMode || 'fill-page'), ['fill-width', 'fill-height', 'fill-page', 'fit'], 'fill-page'),
+    // Correction propre au scanneur (réglée dans l'administration) : quart(s) de tour dans le sens horaire.
+    rotation: [0, 90, 180, 270].includes(Number(body.rotation)) ? Number(body.rotation) : 0,
   };
 }

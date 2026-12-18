@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { scannerService, Scanner, checkScannerBackendHealth, getScannerServerConfig, DEFAULT_SCAN_SETTINGS, type ScanSettings, type ScanFormat, type ScanType, type ScanSource, type ScanOrientation, type ScanPageSize, type ScanImageScaleMode, type ScannerDetectionApproach } from '../../services/scannerService';
 import { userSettingsService } from '../../services/userSettingsService';
 import ScannerAgentDownload from '../../components/scanners/ScannerAgentDownload';
-import { getSharedSettings, publishSharedSettings } from '../../services/scannerSharedSettingsService';
+import { getSharedSettings, publishSharedSettings, type ScannerRotation, type QuarterTurn } from '../../services/scannerSharedSettingsService';
 import { useAuth } from '../../context/AuthContext';
 import { Role } from '../../types';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
@@ -65,6 +65,14 @@ const GestionScanners: React.FC = () => {
   const isAdmin = hasRole(Role.SUPER_ADMIN);
   const [defaultScannerId, setDefaultScannerId] = useState<string>(() => getSharedSettings()?.defaultScannerId ?? '');
   const [publishedAt, setPublishedAt] = useState<string | undefined>(() => getSharedSettings()?.publishedAt);
+  // Rotation par scanneur et par source (ex. Canon dont le bac renvoie les pages couchées).
+  const [rotations, setRotations] = useState<Record<string, ScannerRotation>>(() =>
+    Object.fromEntries((getSharedSettings()?.scanners ?? []).filter(s => s.rotation).map(s => [s.id, s.rotation as ScannerRotation])));
+  const setRotation = (scannerId: string, source: 'vitre' | 'bac', value: QuarterTurn) =>
+    setRotations(prev => {
+      const current: ScannerRotation = prev[scannerId] ?? { vitre: 0, bac: 0 };
+      return { ...prev, [scannerId]: { ...current, [source]: value } };
+    });
   const [publishing, setPublishing] = useState(false);
   const [publishMessage, setPublishMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -74,6 +82,7 @@ const GestionScanners: React.FC = () => {
     try {
       const saved = await publishSharedSettings({
         scanners,
+        rotations,
         defaultScannerId: (overrides.defaultScannerId ?? defaultScannerId) || undefined,
         scanSettings: overrides.scanSettings ?? scanSettings,
         detectionApproach,
@@ -185,6 +194,7 @@ const GestionScanners: React.FC = () => {
   const publishSignature = JSON.stringify({
     scanners: scanners.map(s => [s.id, s.name, s.ipAddress ?? '', s.escl?.base ?? '']),
     defaultScannerId,
+    rotations,
     scanSettings,
     detectionApproach,
     preferSystemDriver,
@@ -659,6 +669,45 @@ const GestionScanners: React.FC = () => {
               Republier maintenant
             </button>
           </div>
+          {scanners.length > 0 && (
+            <div className="mt-4">
+              <p className="text-xs font-medium text-indigo-900">Rotation des pages numérisées</p>
+              <p className="text-[11px] text-indigo-700">
+                À régler si un scanneur renvoie les pages couchées ou à l’envers (sens des aiguilles d’une montre).
+              </p>
+              <table className="mt-2 w-full text-xs">
+                <thead>
+                  <tr className="text-left text-indigo-800">
+                    <th className="py-1 pr-2 font-medium">Scanneur</th>
+                    <th className="py-1 pr-2 font-medium">Vitre</th>
+                    <th className="py-1 font-medium">Bac (chargeur)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {scanners.map(s => (
+                    <tr key={s.id} className="border-t border-indigo-100">
+                      <td className="py-1 pr-2 text-gray-800">{s.name}{s.ipAddress ? ` (${s.ipAddress})` : ''}</td>
+                      {(['vitre', 'bac'] as const).map(source => (
+                        <td key={source} className="py-1 pr-2">
+                          <select
+                            aria-label={`Rotation ${source === 'bac' ? 'du bac' : 'de la vitre'} pour ${s.name}`}
+                            value={rotations[s.id]?.[source] ?? 0}
+                            onChange={e => setRotation(s.id, source, Number(e.target.value) as QuarterTurn)}
+                            className="rounded border border-indigo-200 bg-white px-1.5 py-1 text-xs text-gray-800"
+                          >
+                            <option value={0}>Aucune</option>
+                            <option value={90}>¼ de tour (90°)</option>
+                            <option value={180}>½ tour (180°)</option>
+                            <option value={270}>¾ de tour (270°)</option>
+                          </select>
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           {publishMessage && (
             <p className={`mt-2 text-xs ${publishMessage.ok ? 'text-emerald-700' : 'text-red-700'}`} role="status">{publishMessage.text}</p>
           )}
