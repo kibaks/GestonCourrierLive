@@ -223,3 +223,51 @@ test('détection : un scanneur de l’administration est vérifié directement p
     delete process.env.SCANNER_MEMORY_FILE;
   }
 });
+
+test('eSCL : portrait respecté quand le scanner a déjà tourné la page', async () => {
+  const { PDFDocument, degrees } = await import('pdf-lib');
+  const { applyOrientation, isShownLandscape } = await import('./escl.js');
+  const pdf = await PDFDocument.create();
+  const turned = pdf.addPage([842, 595]); turned.setRotation(degrees(90));   // déjà portrait à l'écran
+  const lying = pdf.addPage([842, 595]);                                     // couchée
+  const upright = pdf.addPage([595, 842]);                                   // portrait
+  const upside = pdf.addPage([842, 595]); upside.setRotation(degrees(270));  // déjà portrait
+  applyOrientation(pdf, 'portrait');
+  assert.deepEqual(pdf.getPages().map(p => p.getRotation().angle), [90, 90, 0, 270]);
+  assert.ok(pdf.getPages().every(p => !isShownLandscape(p)), 'toutes les pages doivent s’afficher en portrait');
+  applyOrientation(pdf, 'landscape');
+  assert.ok(pdf.getPages().every(p => isShownLandscape(p)), 'toutes les pages doivent s’afficher en paysage');
+  assert.ok(pdf.getPages().every(p => p.getRotation().angle !== 180), 'aucune page à l’envers');
+});
+
+// Petite image PNG réelle (gris uni) de la taille voulue.
+async function png(width, height) {
+  const { deflateSync } = await import('node:zlib');
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = buf => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const body = Buffer.concat([Buffer.from(type), data]); const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body)); return Buffer.concat([len, body, sum]); };
+  const header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 0;
+  const rows = Buffer.alloc((width + 1) * height, 0x80); for (let y = 0; y < height; y++) rows[y * (width + 1)] = 0;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('eSCL : image posée selon la taille de page, l’orientation et la mise à l’échelle', async () => {
+  const { PDFDocument } = await import('pdf-lib');
+  const { placeImage, isShownLandscape } = await import('./escl.js');
+  const pdf = await PDFDocument.create();
+  const lyingImage = await pdf.embedPng(await png(36, 25));   // image couchée (paysage)
+  const standingImage = await pdf.embedPng(await png(25, 36)); // image debout (portrait)
+  // Image couchée demandée en portrait sur A4 : feuille portrait (l'image est tournée).
+  const portrait = placeImage(pdf, lyingImage, { pageSize: 'A4', orientation: 'portrait', imageScaleMode: 'fill-page' });
+  assert.deepEqual(portrait.getSize(), { width: 595.28, height: 841.89 });
+  assert.equal(isShownLandscape(portrait), false);
+  // Mode auto : la feuille suit l'image.
+  assert.equal(isShownLandscape(placeImage(pdf, lyingImage, { pageSize: 'A4', orientation: 'auto' })), true);
+  assert.equal(isShownLandscape(placeImage(pdf, standingImage, { pageSize: 'A4', orientation: 'auto' })), false);
+  // Taille de page respectée (A3, Letter), en paysage si demandé.
+  assert.deepEqual(placeImage(pdf, standingImage, { pageSize: 'A3', orientation: 'portrait' }).getSize(), { width: 841.89, height: 1190.55 });
+  assert.deepEqual(placeImage(pdf, standingImage, { pageSize: 'Letter', orientation: 'landscape', imageScaleMode: 'fit' }).getSize(), { width: 792, height: 612 });
+  // Le document se génère et se relit sans erreur.
+  const reread = await PDFDocument.load(await pdf.save());
+  assert.equal(reread.getPageCount(), 5);
+});

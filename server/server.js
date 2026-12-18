@@ -1346,7 +1346,7 @@ app.post('/api/scanners/:id/scan', async (req, res) => {
 
     if (scanner.escl?.base) {
       // Scanner réseau AirScan / eSCL : numérisation directe, sans pilote fabricant.
-      const result = await esclScan(scanner.escl.base, { resolution: resolution || 300, color: color !== false, duplex: duplex || false, source: effectiveSource, pageSize: effectivePageSize, format, orientation: effectiveOrientation });
+      const result = await esclScan(scanner.escl.base, { resolution: resolution || 300, color: color !== false, duplex: duplex || false, source: effectiveSource, pageSize: effectivePageSize, format, orientation: effectiveOrientation, imageScaleMode: imageScaleMode || 'fill-page' });
       const extension = result.mimeType === 'image/jpeg' ? 'jpg' : 'pdf';
       if (!['PDF', 'JPEG'].includes(format)) console.log(`   Format ${format} non proposé par le scanner : fichier PDF renvoyé.`);
       scanResult = { buffer: result.buffer, mimeType: result.mimeType, fileName: `scan_${Date.now()}.${extension}`, pages: result.pages };
