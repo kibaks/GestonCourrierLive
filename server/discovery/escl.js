@@ -110,16 +110,72 @@ ${feeder && caps.duplex ? `<scan:Duplex>${options.duplex === true}</scan:Duplex>
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/** Oriente les pages : « portrait » ou « paysage » ; « auto » laisse le scanner décider. */
+const normalizeOrientation = value => {
+  const wanted = String(value || 'auto').toLowerCase();
+  return wanted === 'paysage' ? 'landscape' : (['portrait', 'landscape'].includes(wanted) ? wanted : 'auto');
+};
+
+/** La page s'affiche-t-elle en paysage ? Tient compte de la rotation déjà posée par le scanner. */
+export function isShownLandscape(page) {
+  const { width, height } = page.getSize();
+  const rotation = ((page.getRotation().angle % 360) + 360) % 360;
+  return rotation % 180 === 0 ? width > height : height > width;
+}
+
+/**
+ * Oriente les pages : « portrait » ou « paysage » ; « auto » laisse le scanner décider.
+ * La rotation déjà posée par le scanner est prise en compte : une page qui s'affiche déjà dans
+ * le bon sens n'est pas touchée (elle était auparavant remplacée et pouvait finir couchée).
+ */
 export function applyOrientation(pdf, orientation) {
-  const wanted = String(orientation || 'auto').toLowerCase();
-  if (!['portrait', 'landscape', 'paysage'].includes(wanted)) return;
-  const landscape = wanted !== 'portrait';
+  const wanted = normalizeOrientation(orientation);
+  if (wanted === 'auto') return;
   for (const page of pdf.getPages()) {
-    const { width, height } = page.getSize();
-    // Page déjà dans le bon sens : droite (0°) ; sinon un quart de tour (90°). Jamais à l'envers.
-    page.setRotation(degrees((width > height) === landscape ? 0 : 90));
+    if (isShownLandscape(page) === (wanted === 'landscape')) continue;
+    const rotation = ((page.getRotation().angle % 360) + 360) % 360;
+    // Un quart de tour dans un sens ou dans l'autre : on garde le plus proche de l'endroit
+    // (0°, puis 90°), jamais une page à l'envers quand on peut l'éviter.
+    const options = [(rotation + 90) % 360, (rotation + 270) % 360];
+    const preference = [0, 90, 270, 180];
+    options.sort((a, b) => preference.indexOf(a) - preference.indexOf(b));
+    page.setRotation(degrees(options[0]));
   }
+}
+
+// Feuilles en points PDF (1/72 de pouce), en portrait.
+const SHEETS = { A4: [595.28, 841.89], A3: [841.89, 1190.55], Letter: [612, 792], Legal: [612, 1008] };
+
+/**
+ * Place une image scannée sur une feuille : taille de page choisie, orientation (portrait,
+ * paysage, ou celle de l'image en « auto ») et mise à l'échelle (remplir la page, la largeur,
+ * la hauteur, ou contenir). Une image couchée sur une feuille portrait est tournée d'un quart de tour.
+ */
+export function placeImage(pdf, image, { pageSize, orientation, imageScaleMode } = {}) {
+  const [shortSide, longSide] = SHEETS[pageSize] ?? SHEETS.A4;
+  const wanted = normalizeOrientation(orientation);
+  const imageLandscape = image.width > image.height;
+  const sheetLandscape = wanted === 'auto' ? imageLandscape : wanted === 'landscape';
+  const [sheetW, sheetH] = sheetLandscape ? [longSide, shortSide] : [shortSide, longSide];
+  const sheet = pdf.addPage([sheetW, sheetH]);
+  const turn = imageLandscape !== sheetLandscape;
+  // Dimensions de l'image une fois posée (tournée ou non).
+  const shownW = turn ? image.height : image.width;
+  const shownH = turn ? image.width : image.height;
+  const mode = String(imageScaleMode || 'fill-page').toLowerCase();
+  let scaleX, scaleY;
+  if (mode === 'fit') scaleX = scaleY = Math.min(sheetW / shownW, sheetH / shownH);
+  else if (mode === 'fill-width') scaleX = scaleY = sheetW / shownW;
+  else if (mode === 'fill-height') scaleX = scaleY = sheetH / shownH;
+  else { scaleX = sheetW / shownW; scaleY = sheetH / shownH; } // toute la page, sans marge
+  const boxW = shownW * scaleX, boxH = shownH * scaleY;
+  const x = (sheetW - boxW) / 2, y = (sheetH - boxH) / 2;
+  if (!turn) {
+    sheet.drawImage(image, { x, y, width: boxW, height: boxH });
+  } else {
+    // Rotation de 90° autour du coin inférieur gauche : l'image occupe [x - hauteur, x] en largeur.
+    sheet.drawImage(image, { x: x + boxW, y, width: boxH, height: boxW, rotate: degrees(90) });
+  }
+  return sheet;
 }
 
 /** Numérise et renvoie un PDF (pages fusionnées), ou une image JPEG pour une seule page demandée en JPEG. */
@@ -159,9 +215,7 @@ export async function esclScan(base, options = {}) {
       for (const copied of await pdf.copyPages(source, source.getPageIndices())) pdf.addPage(copied);
     } else {
       const image = /png/i.test(page.type) ? await pdf.embedPng(page.data) : await pdf.embedJpg(page.data);
-      const sheet = pdf.addPage([595.28, 841.89]);
-      const scale = Math.min(595.28 / image.width, 841.89 / image.height);
-      sheet.drawImage(image, { x: (595.28 - image.width * scale) / 2, y: (841.89 - image.height * scale) / 2, width: image.width * scale, height: image.height * scale });
+      placeImage(pdf, image, options);
     }
   }
   applyOrientation(pdf, options.orientation);
