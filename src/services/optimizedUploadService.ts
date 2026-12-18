@@ -192,7 +192,7 @@ class OptimizedUploadService {
         'X-Keep-Alive': 'true',
       },
       body: formData,
-      keepalive: true,
+
       signal,
     });
 
@@ -205,7 +205,9 @@ class OptimizedUploadService {
     }
 
     const data = await res.json();
-    return { id: data?.data?.id || data?.id || data?.fichier?.id };
+    const id = data?.data?.id || data?.id || data?.fichier?.id;
+    if (!id) throw new Error('Le dépôt de la pièce n’a pas été confirmé.');
+    return { id };
   }
 
   /**

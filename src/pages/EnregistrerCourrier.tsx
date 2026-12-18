@@ -1184,40 +1184,20 @@ const EnregistrerCourrier: React.FC = () => {
         }
       }
 
-      // Uploader les nouveaux fichiers en ARRIÈRE-PLAN (non-bloquant)
-      // Le courrier est déjà sauvegardé — l'upload ne doit pas ralentir ni bloquer la navigation
-      if (laravelApiService.isConfigured() && selectedFiles.length > 0) {
-        const validation = optimizedUploadService.validateFiles(selectedFiles, 100);
-        if (!validation.valid) {
-          showAlert(validation.error!, 'warning');
-          // On continue quand même — le courrier est déjà créé
-        } else {
-          const uploadCreePar = user?.id || 'system';
-          const uploadCourrierIdCopy = courrierId;
-          const uploadFilesCopy = [...selectedFiles];
-          // Délai 15s : laisse Phase1+Phase2+Phase0 se terminer avant que PHP traite l'upload
-          setTimeout(() => {
-            optimizedUploadService.uploadFiles(uploadCourrierIdCopy, uploadFilesCopy, {
-              maxConcurrent: 1,       // séquentiel — évite la saturation PHP
-              maxRetries: 1,          // 1 seul retry — pas de spam serveur
-              timeout: 45000,         // 45s par fichier (php artisan serve mono-thread)
-              compressImages: true,
-              enableHeartbeat: false, // inutile avec keepalive:true
-              creePar: uploadCreePar,
-            }).then(results => {
-              const failCount = results.filter(r => !r.success).length;
-              if (failCount > 0) {
-                console.warn(`⚠️ ${failCount} fichier(s) non uploadé(s) pour ${uploadCourrierIdCopy}. Réessayez depuis la page détail.`);
-              } else {
-                console.log(`✅ ${results.length} fichier(s) uploadé(s) en arrière-plan pour ${uploadCourrierIdCopy}`);
-              }
-            }).catch(err => {
-              console.error('❌ Erreur upload arrière-plan:', err);
-            });
-          }, 3000);
+      // Le courrier est déjà créé. Ne pas quitter la page avant la fin des transferts.
+      let missingFiles: string[] = [];
+      if (laravelApiService.isConfigured() && selectedFiles.length) {
+        try {
+          const results = await optimizedUploadService.uploadFiles(courrierId, selectedFiles, {
+            maxConcurrent: 1, maxRetries: 1, timeout: 60000,
+            compressImages: false, enableHeartbeat: false, creePar: user?.id,
+          });
+          missingFiles = results.filter(result => !result.success).map(result => result.fileName);
+        } catch {
+          missingFiles = selectedFiles.map(file => file.name);
         }
       }
-      
+
       // Créer le workflow si demandé (avec API Laravel) - uniquement en mode création
       if (!isEditMode && formData.creerWorkflow && formData.instructionsWorkflow) {
         try {
@@ -1302,7 +1282,9 @@ const EnregistrerCourrier: React.FC = () => {
         }
       }
       
-      showAlert(
+      if (missingFiles.length) {
+        window.alert(`Courrier enregistré. Vérifiez ces pièces dans le détail avant de les ajouter à nouveau : ${missingFiles.join(', ')}.`);
+      } else showAlert(
         isEditMode
           ? 'Courrier mis à jour avec succès'
           : selectedFolderId
@@ -1311,7 +1293,7 @@ const EnregistrerCourrier: React.FC = () => {
         'success'
       );
       if (!isEditMode) { void profileRequest('workspace/draft', {}, 'DELETE').catch(() => {}); if (user?.id) localStorage.removeItem(`${DRAFT_STORAGE_KEY}_${user.id}`); }
-      setTimeout(() => navigate('/courriers'), 300);
+      setTimeout(() => navigate(missingFiles.length ? `/courriers/${courrierId}` : '/courriers'), 300);
     } catch (error) {
       showAlert(
         error instanceof Error ? error.message : (isEditMode ? 'Erreur lors de la mise à jour' : 'Erreur lors de l\'enregistrement'),

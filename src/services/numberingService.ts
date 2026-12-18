@@ -8,6 +8,7 @@ export interface NumberingRule {
 }
 export interface NumberingEntity { id: string; nom: string; type: string; code: string | null; parentId: string | null; actif: boolean }
 export interface NumberingData {
+  defaultEntityId?: string | null;
   version: number | null;
   settings: { enabled: boolean; organisation: string; timezone: string; rules: NumberingRule[] };
   entities: NumberingEntity[];
